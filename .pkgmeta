@@ -1,0 +1,10 @@
+package-as: TouchinTipsDKP
+enable-nolib-creation: no
+
+ignore:
+  - tools
+  - tests
+  - dist
+  - .github
+  - .gitignore
+  - README.md

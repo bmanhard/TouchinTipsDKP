@@ -1,0 +1,99 @@
+## Interface: 16001
+## AllowLoadGameType: standard, camelot
+## Title: |cffff6600TouchinTips|r |cffffd100DKP|r
+## Author: Touchin Tips (forked from CommunityDKPForever by Vapok)
+## Notes: Unified DKP, Silent Vickrey & MS>OS (+1) Loot Manager for Touchin Tips (WoW: Forever)
+## Version: 1.0.0
+## IconTexture: Interface\AddOns\TouchinTipsDKP\Media\Textures\cdkp-medallion
+## OptionalDeps: CommunityDKPForever
+## DefaultState: enabled
+## SavedVariables: CommDKP_DB, CommDKP_Loot, CommDKP_DKPTable, CommDKP_DKPHistory, CommDKP_MinBids, CommDKP_MaxBids, CommDKP_Whitelist, CommDKP_Standby, CommDKP_Archive, CommDKP_Profiles, TouchinTipsDKP_PlusOne
+
+Modules/MigrationGuard.lua
+Localization/Localization.en.lua
+Localization/Localization.cn.lua
+Localization/Localization.de.lua
+Localization/Localization.es.lua
+Localization/Localization.fr.lua
+Localization/Localization.kr.lua
+Localization/Localization.ru.lua
+Localization/Localization.tw.lua
+Localization/Fallback.lua
+embeds.xml
+Core.lua
+Modules/PRM/Context.lua
+Modules/PRM/Store.lua
+Modules/PRM/Roles.lua
+Modules/PRM/Hash.lua
+Modules/PRM/Wire.lua
+Modules/PRM/Frames.lua
+Modules/PRM/Ops.lua
+Modules/PRM/Trust.lua
+Modules/PRM/Shell.lua
+Modules/PRM/Sync.lua
+Modules/PRM/Gate.lua
+Modules/UI/Theme.lua
+Modules/UI/Widgets.lua
+Modules/UI/MinimapButton.lua
+Modules/Sync.lua
+Modules/comm.lua
+Modules/CommGate.lua
+Modules/Standby.lua
+Modules/RollRules.lua
+Modules/LootSource.lua
+Modules/Bidding.lua
+Modules/LootMode.lua
+CommunityDKP.lua
+Modules/PRM/GuildState.lua
+Modules/PRM/ContextBar.lua
+Modules/PRM/Join.lua
+Modules/PRM/Raid.lua
+Modules/PRM/Meta.lua
+Modules/PRM/Pull.lua
+Modules/PRM/Invite.lua
+Modules/PRM/Toasts.lua
+Modules/PRM/Roster.lua
+Modules/PRM/Joined.lua
+Modules/PRM/TeamDialogs.lua
+Modules/PRM/TeamTab.lua
+Modules/SettingsStaging.lua
+Modules/UI/SettingsDialogs.lua
+Modules/UI/LootStrip.lua
+Modules/GuildSync/Journal.lua
+Modules/GuildSync/Trust.lua
+Modules/GuildSync/Engine.lua
+Modules/GuildSync/Adapter.lua
+Modules/AutoAward.lua
+Data/TableUpgrades.lua
+init.lua
+Localization/Localization.lua
+Modules/LootHistory.lua
+Modules/DKPHistory.lua
+ConfigMenuTabs.lua
+Modules/Award.lua
+Modules/LootPriceTab.lua
+Modules/AdjustDKP.lua
+Modules/ManageEntries.lua
+Modules/ClassGraph.lua
+Modules/Options.lua
+Modules/SettingsPanel.lua
+TableFunctions.lua
+XMLFunctions.lua
+TouchinTipsDKP.xml
+Modules/DKPModes.lua
+Modules/Modes/DKPModesMain.lua
+Modules/Modes/DKPModesMisc.lua
+Modules/BidInterface.lua
+Modules/BidAck.lua
+Modules/LootDrop/Model.lua
+Modules/LootDrop/Announce.lua
+Modules/LootDrop/Tracker.lua
+Modules/LootDrop/Window.lua
+Modules/LootDrop/LootTest.lua
+Modules/exportDKP.lua
+Modules/Repair.lua
+Modules/RaidTimer.lua
+Modules/ZeroSumBank.lua
+Modules/Validate.lua
+Modules/PlusOneRoll.lua
+Modules/SelfTest.lua
