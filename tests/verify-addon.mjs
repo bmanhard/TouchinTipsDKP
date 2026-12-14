@@ -1651,6 +1651,10 @@ function runLuaSubset(source, globalEnv = {}) {
       const values = stop.has(peek().value) || peek().type === "eof" ? [] : parseExprList();
       return { kind: "return", values };
     }
+    if (t.type === "kw" && t.value === "break") {
+      eat("break");
+      return { kind: "break" };
+    }
 
     const first = parseSuffixed();
     if (peek().value === "=" || peek().value === ",") {
@@ -2031,14 +2035,14 @@ function runLuaSubset(source, globalEnv = {}) {
           for (const br of st.branches) {
             if (isTruthy(evalExpr(br.cond, scope))) {
               const res = execBlock(br.body, newScope(scope));
-              if (res && res.returned) return res;
+              if (res && (res.returned || res.broke)) return res;
               ran = true;
               break;
             }
           }
           if (!ran && st.elseBody) {
             const res = execBlock(st.elseBody, newScope(scope));
-            if (res && res.returned) return res;
+            if (res && (res.returned || res.broke)) return res;
           }
           break;
         }
@@ -2051,6 +2055,7 @@ function runLuaSubset(source, globalEnv = {}) {
             loopScope.vars[st.varName] = iv;
             const res = execBlock(st.body, loopScope);
             if (res && res.returned) return res;
+            if (res && res.broke) break;
           }
           break;
         }
@@ -2063,9 +2068,12 @@ function runLuaSubset(source, globalEnv = {}) {
             }
             const res = execBlock(st.body, loopScope);
             if (res && res.returned) return res;
+            if (res && res.broke) break;
           }
           break;
         }
+        case "break":
+          return { broke: true };
         case "return":
           return { returned: true, values: unpackList(st.values, scope) };
         default:
@@ -2122,6 +2130,8 @@ runCheck("10. Locked Touchin Tips baselines & UI lockdown", () => {
           OnlineOnly: false,
           SameZoneOnly: true,
           AutoAward: false,
+          AnnounceLoot: false,
+          AnnounceQuality: "ALL",
         },
         DKPBonus: {
           BossKillBonus: 5,
@@ -2145,7 +2155,7 @@ runCheck("10. Locked Touchin Tips baselines & UI lockdown", () => {
           Neck: 10, Cloak: 10, Ring: 10, OffHand: 10, Range: 10, Other: 1,
         },
         MaxBidBySlot: { Bracers: 500, TwoHanded: 999 },
-        defaults: { AutoLog: false, CustomMinBid: true, CustomMaxBid: true, DecreaseDisenchantValue: true },
+        defaults: { AutoLog: false, AutoAwardLoot: false, CustomMinBid: true, CustomMaxBid: true, DecreaseDisenchantValue: true },
       },
     },
     CommDKP_MinBids: minBidsRoot,
@@ -2186,6 +2196,8 @@ runCheck("10. Locked Touchin Tips baselines & UI lockdown", () => {
   assert.equal(db.modes.OnlineOnly, true);
   assert.equal(db.modes.SameZoneOnly, false);
   assert.equal(db.modes.AutoAward, true);
+  assert.equal(db.modes.AnnounceLoot, true);
+  assert.equal(db.modes.AnnounceQuality, "EPIC");
 
   assert.equal(db.DKPBonus.BossKillBonus, 10);
   assert.equal(db.DKPBonus.NewBossKillBonus, 10);
@@ -2224,6 +2236,7 @@ runCheck("10. Locked Touchin Tips baselines & UI lockdown", () => {
     assert.equal(db.MaxBidBySlot[slot], 0, `MaxBidBySlot.${slot} must be 0`);
   }
   assert.equal(db.defaults.AutoLog, true);
+  assert.equal(db.defaults.AutoAwardLoot, true);
   assert.equal(db.defaults.CustomMinBid, false);
   assert.equal(db.defaults.CustomMaxBid, false);
   assert.equal(db.defaults.DecreaseDisenchantValue, false);
@@ -2515,7 +2528,102 @@ runCheck("10. Locked Touchin Tips baselines & UI lockdown", () => {
   cts = ciEnv._getCounts();
   assert.equal(cts.standbyTotal, 0, "End Raid must clear CommDKP_Standby");
 
-  return "EnforceLockedBaselines & PlusOne.EnsureDB verified via headless Lua execution; UI/Bidding lockdown assertions passed";
+  // 10H) Smart raid loot-system routing (DKP vs PLUSONE) & +1 12h inactivity TTL
+  const canonMapMatch = /local\s+CANONICAL_RAID_ZONES_CORE\s*=\s*\{[\s\S]*?\n\}/.exec(coreSrc);
+  assert.ok(canonMapMatch, "Core.lua missing CANONICAL_RAID_ZONES_CORE");
+  const canonFnSrc = extractLuaFunctionBody(coreSrc, /function CommDKP:GetCanonicalRaidZone\(/);
+  const sysFnSrc = extractLuaFunctionBody(coreSrc, /function CommDKP:GetActiveLootSystem\(/);
+  const routeChunk = `${canonMapMatch[0]}\n${canonFnSrc}\n${sysFnSrc}`;
+
+  let mockInst = "Mount Hyjal";
+  let mockZone = "Mount Hyjal";
+  const routeEnv = {
+    core: { RaidInProgress: false, CurrentRaidZone: "", DB: { RaidSession: {}, bossargs: {} } },
+    CommDKP: {},
+    GetInstanceInfo: () => mockInst,
+    GetRealZoneText: () => mockZone,
+  };
+  runLuaSubset(routeChunk, routeEnv);
+  assert.equal(routeEnv.CommDKP.GetCanonicalRaidZone(routeEnv.CommDKP), "Hyjal Summit");
+  // Main Hyjal (untagged or active) -> DKP
+  assert.equal(routeEnv.CommDKP.GetActiveLootSystem(routeEnv.CommDKP), "DKP");
+  routeEnv.core.RaidInProgress = true;
+  assert.equal(routeEnv.CommDKP.GetActiveLootSystem(routeEnv.CommDKP), "DKP");
+  // JV Hyjal (RaidSession.mode = "nondkp", RaidInProgress = false) -> PLUSONE
+  routeEnv.core.RaidInProgress = false;
+  routeEnv.core.DB.RaidSession = { active: false, mode: "nondkp" };
+  assert.equal(routeEnv.CommDKP.GetActiveLootSystem(routeEnv.CommDKP), "PLUSONE");
+  // Onyxia's Lair & Barrow Deeps -> PLUSONE (unless RaidInProgress overridden true)
+  mockInst = "Onyxia's Lair";
+  mockZone = "Onyxia's Lair";
+  routeEnv.core.DB.RaidSession = {};
+  assert.equal(routeEnv.CommDKP.GetActiveLootSystem(routeEnv.CommDKP), "PLUSONE");
+  mockInst = "Barrow Deeps";
+  mockZone = "Barrow Deeps";
+  assert.equal(routeEnv.CommDKP.GetCanonicalRaidZone(routeEnv.CommDKP), "The Barrow Deeps");
+  assert.equal(routeEnv.CommDKP.GetActiveLootSystem(routeEnv.CommDKP), "PLUSONE");
+
+  // Headless execution of PlusOne.CheckSessionExpiry (midnight crossover vs 12h+ expiry)
+  const ttlLine = /PlusOne\.SESSION_TTL\s*=\s*\d+/.exec(plusOneSrc);
+  assert.ok(ttlLine, "PlusOneRoll.lua missing PlusOne.SESSION_TTL");
+  const expiryFnSrc = extractLuaFunctionBody(plusOneSrc, /function PlusOne\.CheckSessionExpiry\(/);
+  const expiryChunk = `${durLine[0]}\n${ttlLine[0]}\n${todayFn}\n${ensureDbFn}\n${expiryFnSrc}`;
+
+  let curDay = "2026-12-15";
+  let curNow = 1765778400; // e.g. 2 hours after last +1 across midnight
+  const printedMsgs = [];
+  const expEnv = {
+    PlusOne: {},
+    state: { active: false, rollers: {} },
+    TouchinTipsDKP_PlusOne: {
+      raidDate: "2026-12-14",
+      lastActivityAt: 1765778400 - 7200, // 2h ago (< 12h TTL)
+      plusOnes: { Bilbo: 1, Gandalf: 2 },
+      softRes: { Bilbo: { 1: { itemID: 17076 } } },
+    },
+    date: () => curDay,
+    time: () => curNow,
+    next: (t) => (t && Object.keys(t).length > 0 ? Object.keys(t)[0] : undefined),
+    SafePrint: (m) => printedMsgs.push(m),
+  };
+  runLuaSubset(expiryChunk, expEnv);
+  assert.equal(
+    expEnv.PlusOne.CheckSessionExpiry(curNow),
+    false,
+    "+1 counts must persist across midnight within the 12h active-run window"
+  );
+  assert.equal(expEnv.TouchinTipsDKP_PlusOne.plusOnes.Bilbo, 1);
+
+  // Advance 14 hours (> 43200s TTL) -> wipes +1s while keeping Soft-Reserves intact
+  curNow = expEnv.TouchinTipsDKP_PlusOne.lastActivityAt + 50400;
+  assert.equal(
+    expEnv.PlusOne.CheckSessionExpiry(curNow),
+    true,
+    "Stale +1 counts after >= 12h inactivity must auto-reset"
+  );
+  assert.equal(Object.keys(expEnv.TouchinTipsDKP_PlusOne.plusOnes).length, 0);
+  assert.equal(expEnv.TouchinTipsDKP_PlusOne.softRes.Bilbo[1].itemID, 17076, "Auto-reset must preserve Soft-Reserves");
+  assert.ok(printedMsgs.some((m) => String(m).includes("Auto-reset expired +1 counts")), "Auto-reset must notify user");
+
+  // Static checks for LOOT_OPENED auto-open & auto-award wiring
+  const announceSrc = fs.readFileSync(path.join(REPO_ROOT, "Modules", "LootDrop", "Announce.lua"), "utf8");
+  const awardSrc = fs.readFileSync(path.join(REPO_ROOT, "Modules", "Award.lua"), "utf8");
+  assert.ok(
+    announceSrc.includes('GetActiveLootSystem() ~= "DKP"') && announceSrc.includes("W.OnOpenBidding"),
+    "LootDrop/Announce.lua must gate on DKP mode and preload drop #1 into BiddingWindow"
+  );
+  assert.ok(
+    awardSrc.includes("QueuePendingTradeLoot") && initSrc.includes("LinksMatch"),
+    "Award.lua & init.lua must support normalized Master Loot & bag auto-trade fallback"
+  );
+  assert.ok(
+    plusOneSrc.includes("PlusOne.ShouldAutoOpenOnLoot") &&
+      plusOneSrc.includes("PlusOne.CaptureOpenLoot(true)") &&
+      plusOneSrc.includes("PostAwardCleanup"),
+    "PlusOneRoll.lua must auto-open on LOOT_OPENED in PLUSONE raids and auto-advance drops after award"
+  );
+
+  return "EnforceLockedBaselines, PlusOne.EnsureDB, raid loot-system routing & +1 expiry verified via headless Lua execution";
 });
 
 if (failures.length > 0) {

@@ -2839,6 +2839,8 @@ CommDKP.LOCKED_BASELINES = {
 		OnlineOnly = true,
 		SameZoneOnly = false,
 		AutoAward = true,
+		AnnounceLoot = true,
+		AnnounceQuality = "EPIC",
 	},
 	DKPBonus = {
 		BossKillBonus = 10,
@@ -2895,6 +2897,7 @@ CommDKP.LOCKED_BASELINES = {
 	},
 	defaults = {
 		AutoLog = true,
+		AutoAwardLoot = true,
 		CustomMinBid = false,
 		CustomMaxBid = false,
 		DecreaseDisenchantValue = false,
@@ -2972,6 +2975,126 @@ function CommDKP:EnforceLockedBaselines()
 
 	WipeBidTable(CommDKP_MinBids)
 	WipeBidTable(CommDKP_MaxBids)
+	return true
+end
+
+local CANONICAL_RAID_ZONES_CORE = {
+	["Hyjal Summit"] = "Hyjal Summit",
+	["Mount Hyjal"] = "Hyjal Summit",
+	["Onyxia's Lair"] = "Onyxia's Lair",
+	["The Barrow Deeps"] = "The Barrow Deeps",
+	["Barrow Deeps"] = "The Barrow Deeps",
+}
+
+function CommDKP:GetCanonicalRaidZone(instOverride, zoneOverride)
+	local function SafeStr(v)
+		if type(v) ~= "string" or v == "" then return nil end
+		if type(issecretvalue) == "function" and issecretvalue(v) then return nil end
+		return v
+	end
+
+	local inst = SafeStr(instOverride)
+	if not inst and type(GetInstanceInfo) == "function" then
+		local ok, iName = pcall(GetInstanceInfo)
+		if ok then inst = SafeStr(iName) end
+	end
+	if inst and CANONICAL_RAID_ZONES_CORE[inst] then
+		return CANONICAL_RAID_ZONES_CORE[inst]
+	end
+
+	local zone = SafeStr(zoneOverride)
+	if not zone and type(GetRealZoneText) == "function" then
+		local ok, zName = pcall(GetRealZoneText)
+		if ok then zone = SafeStr(zName) end
+	end
+	if zone and CANONICAL_RAID_ZONES_CORE[zone] then
+		return CANONICAL_RAID_ZONES_CORE[zone]
+	end
+
+	local curZone = SafeStr(core and core.CurrentRaidZone)
+	if curZone and CANONICAL_RAID_ZONES_CORE[curZone] then
+		return CANONICAL_RAID_ZONES_CORE[curZone]
+	end
+
+	local bossZone = SafeStr(core and core.DB and core.DB.bossargs and core.DB.bossargs.CurrentRaidZone)
+	if bossZone and CANONICAL_RAID_ZONES_CORE[bossZone] then
+		return CANONICAL_RAID_ZONES_CORE[bossZone]
+	end
+
+	return inst or zone or curZone or bossZone
+end
+
+function CommDKP:GetActiveLootSystem(instOverride, zoneOverride)
+	if core and core.RaidInProgress == true then
+		return "DKP"
+	end
+	local zone = CommDKP:GetCanonicalRaidZone(instOverride, zoneOverride)
+	local sessionMode = (type(core) == "table" and type(core.DB) == "table" and type(core.DB.RaidSession) == "table" and core.DB.RaidSession.mode) or nil
+	if zone == "Hyjal Summit" and sessionMode ~= "nondkp" then
+		return "DKP"
+	end
+	return "PLUSONE"
+end
+
+function CommDKP:QueuePendingTradeLoot(winner, lootLink)
+	if type(winner) ~= "string" or winner == "" or type(lootLink) ~= "string" or lootLink == "" then
+		return false
+	end
+	if type(core) ~= "table" or type(core.DB) ~= "table" then
+		return false
+	end
+
+	local normWinner = (CommDKP.NormalizeName and CommDKP:NormalizeName(winner)) or winner
+	if type(normWinner) ~= "string" or normWinner == "" then
+		return false
+	end
+
+	local targetID = lootLink:match("item:(%d+)")
+	local foundInBags = false
+	local scannedBags = false
+	if C_Container and type(C_Container.GetContainerNumSlots) == "function" and type(C_Container.GetContainerItemLink) == "function" then
+		scannedBags = true
+		local maxBags = NUM_BAG_FRAMES or 4
+		for bag = 0, maxBags do
+			local slots = C_Container.GetContainerNumSlots(bag) or 0
+			for slot = 1, slots do
+				local bagLink = C_Container.GetContainerItemLink(bag, slot)
+				if type(bagLink) == "string" then
+					if bagLink == lootLink then
+						foundInBags = true
+						break
+					elseif targetID and bagLink:match("item:(%d+)") == targetID then
+						foundInBags = true
+						break
+					end
+				end
+			end
+			if foundInBags then break end
+		end
+	end
+
+	if scannedBags and not foundInBags then
+		return false
+	end
+
+	if type(core.DB.pendingLoot) ~= "table" then
+		core.DB.pendingLoot = {}
+	end
+	local bucketKey = normWinner
+	for k in pairs(core.DB.pendingLoot) do
+		if type(k) == "string" and ((CommDKP.SamePlayer and CommDKP:SamePlayer(k, normWinner)) or string.lower(k) == string.lower(normWinner)) then
+			bucketKey = k
+			break
+		end
+	end
+	if type(core.DB.pendingLoot[bucketKey]) ~= "table" then
+		core.DB.pendingLoot[bucketKey] = {}
+	end
+	table.insert(core.DB.pendingLoot[bucketKey], lootLink)
+
+	if foundInBags and type(InitiateTrade) == "function" and not (CommDKP.IsMessagingRestricted and CommDKP:IsMessagingRestricted()) then
+		pcall(InitiateTrade, normWinner)
+	end
 	return true
 end
 

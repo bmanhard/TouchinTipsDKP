@@ -125,7 +125,7 @@ function CommDKP:Options()
   dkpHeading:SetPoint("TOPLEFT", rBody, "TOPLEFT", W.PAD, -10)
 
   local dkpSummary = W.CreateText(rBody, "caption",
-    "Main 20-Man DKP: Open Bid (/raid) · First Bidder · 30s Timer / 15s Anti-Snipe · +10 Boss Kill DKP · 100% Bench/Standby · 20% Weekly Decay · Auto Combat Log ON · Slot Minimums: 2H 35 · 1H/Trinket 25 · Head/Chest/Legs 20 · Rest 15 · Misc 10.",
+    "Main 20-Man DKP: Open Bid (/raid) · First Bidder · 30s Timer / 15s Anti-Snipe · +10 Boss Kill DKP · 100% Bench/Standby · 20% Weekly Decay · Auto Combat Log ON · Auto Master-Loot Award ON · Slot Minimums: 2H 35 · 1H/Trinket 25 · Head/Chest/Legs 20 · Rest 15 · Misc 10.",
     "LEFT", "text")
   dkpSummary:SetWidth(INNER_W)
   if dkpSummary.SetWordWrap then dkpSummary:SetWordWrap(true) end

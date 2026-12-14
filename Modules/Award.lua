@@ -166,38 +166,53 @@ local function AwardItem(player, cost, boss, zone, loot, reassign)
 		end
 
 		if core.DB.defaults.AutoAwardLoot then
-			local numLootItems = GetNumLootItems()
+			local numLootItems = (GetNumLootItems and GetNumLootItems()) or 0
+			local targetID = type(loot) == "string" and loot:match("item:(%d+)") or nil
+			local lootIndex = nil
 			if numLootItems > 0 then
-				local lootIndex = nil
 				for i = 1, numLootItems do
 					local lootLink = GetLootSlotLink(i)
-					if lootIndex == nil and lootLink ~= nil and lootLink == loot then
-						lootIndex = i
+					if type(lootLink) == "string" then
+						if lootLink == loot then
+							lootIndex = i
+							break
+						elseif lootIndex == nil and targetID and lootLink:match("item:(%d+)") == targetID then
+							lootIndex = i
+						end
 					end
 				end
+			end
 
+			if lootIndex ~= nil then
 				local candidateIndex = nil
 				local maxGroupMembers = MAX_RAID_MEMBERS
 				if not IsInRaid() then maxGroupMembers = MAX_PARTY_MEMBERS end
 				for i = 1, maxGroupMembers do
 					local candidate = GetMasterLootCandidate(lootIndex, i)
-					if candidateIndex == nil and candidate ~= nil and candidate == winner then
+					if type(candidate) == "string" and (candidate == winner or (CommDKP.SamePlayer and CommDKP:SamePlayer(candidate, winner))) then
 						candidateIndex = i
+						break
 					end
 				end
 
-				if lootIndex ~= nil and candidateIndex ~= nil then
-					GiveMasterLoot(lootIndex, candidateIndex)
+				if candidateIndex ~= nil then
+					pcall(GiveMasterLoot, lootIndex, candidateIndex)
 				end
 			else
-				if core.DB.pendingLoot == nil then
-					core.DB.pendingLoot = {}
+				if CommDKP.QueuePendingTradeLoot then
+					CommDKP:QueuePendingTradeLoot(winner, loot)
+				else
+					if core.DB.pendingLoot == nil then
+						core.DB.pendingLoot = {}
+					end
+					if core.DB.pendingLoot[winner] == nil then
+						core.DB.pendingLoot[winner] = {}
+					end
+					tinsert(core.DB.pendingLoot[winner], loot)
+					if type(InitiateTrade) == "function" then
+						pcall(InitiateTrade, winner)
+					end
 				end
-				if core.DB.pendingLoot[winner] == nil then
-					core.DB.pendingLoot[winner] = {}
-				end
-				tinsert(core.DB.pendingLoot[winner], loot)
-				InitiateTrade(winner)
 			end
 		end
 

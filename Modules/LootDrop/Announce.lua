@@ -325,6 +325,17 @@ function Announce.Produce(snap, kind, me)
 	local section = Model.AddSection(session, src, Now())
 	if not section then return nil end                       -- dedup
 	RequestShow()
+	if not snap.localTest and core.IsOfficer == true and section.rows and section.rows[1] then
+		After(0, function()
+			if Restricted() then return end
+			if LD.Busy and LD.Busy() then return end
+			if core.BiddingWindow and core.BiddingWindow:IsShown() then return end
+			local W = LD.Window
+			if W and W.OnOpenBidding and section.rows[1] then
+				pcall(W.OnOpenBidding, section.rows[1], section)
+			end
+		end)
+	end
 	local links = {}
 	for i, row in ipairs(section.rows) do links[i] = row.link end
 	local header = (L.LOOTWIN_CHAT_HEADER or "Loot from %s (%d):"):format(section.name or "?", #links)
@@ -343,6 +354,7 @@ function Announce.OnLootOpened()
 	local ctx = Ctx.RaidAttached()                           -- nil = no claim: legacy path
 	local s = Ctx.SettingsFor(ctx)                           -- P-4: settings of the RAID's context
 	if not s.on then return end
+	if CommDKP.GetActiveLootSystem and CommDKP:GetActiveLootSystem() ~= "DKP" then return end
 	if not IsInGroup() then return end
 	local isAnn, kind, me = CommDKP:IsLootAnnouncer(nil)
 	if not isAnn then return end

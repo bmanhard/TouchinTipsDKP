@@ -29,6 +29,7 @@ local floor, max, min = math.floor, math.max, math.min
 -------------------------------------
 PlusOne.TIER_RANK = { SR = 3, MS = 2, OS = 1 }
 PlusOne.DEFAULT_DURATION = 20
+PlusOne.SESSION_TTL = 43200 -- 12h inactivity preserves overnight raids and clears before next raid night
 
 local TIER_RANK = PlusOne.TIER_RANK
 
@@ -104,6 +105,55 @@ end
 
 function PlusOne.GetDB()
 	return PlusOne.EnsureDB()
+end
+
+function PlusOne.TouchSessionActivity(nowOverride)
+	local db = PlusOne.EnsureDB()
+	local now = tonumber(nowOverride) or NowTime()
+	if now and now > 0 then
+		db.lastActivityAt = now
+	end
+	db.raidDate = TodayDate()
+	return db.lastActivityAt
+end
+
+function PlusOne.CheckSessionExpiry(nowOverride, silent)
+	if state and state.active then
+		return false
+	end
+	local db = PlusOne.EnsureDB()
+	if next(db.plusOnes) == nil then
+		return false
+	end
+	local now = tonumber(nowOverride) or NowTime()
+	local last = tonumber(db.lastActivityAt)
+	local today = TodayDate()
+	local ttl = tonumber(PlusOne.SESSION_TTL) or 43200
+	local expired = false
+	if last and now and now > last and (now - last) >= ttl then
+		expired = true
+	elseif not last and type(db.raidDate) == "string" and db.raidDate ~= "" and db.raidDate ~= today then
+		expired = true
+	end
+	if not expired then
+		return false
+	end
+	local oldDate = db.raidDate
+	db.plusOnes = {}
+	db.raidDate = today
+	if now and now > 0 then
+		db.lastActivityAt = now
+	end
+	if state and type(state.rollers) == "table" then
+		for _, r in ipairs(state.rollers) do
+			r.plusOne = 0
+		end
+	end
+	if RefreshWindow then RefreshWindow() end
+	if not silent then
+		SafePrint("[TouchinTips] Auto-reset expired +1 counts from previous raid (" .. tostring(oldDate) .. ").")
+	end
+	return true
 end
 
 -------------------------------------
@@ -349,6 +399,7 @@ function PlusOne.SetPlusOne(player, value)
 	local key = FindPlayerKey(db.plusOnes, norm) or norm
 	local v = max(0, floor(tonumber(value) or 0))
 	db.plusOnes[key] = v
+	PlusOne.TouchSessionActivity()
 	for _, r in ipairs(state.rollers) do
 		if r.playerKey == key:lower() then
 			r.plusOne = v
@@ -681,6 +732,7 @@ function PlusOne.ResetSession(clearSR)
 	local db = PlusOne.EnsureDB()
 	db.plusOnes = {}
 	db.raidDate = TodayDate()
+	PlusOne.TouchSessionActivity()
 	if clearSR == true then
 		db.softRes = {}
 	end
@@ -975,6 +1027,7 @@ function PlusOne.StartRoll(itemInput, durationSec, opts)
 	state.active = true
 	state.rollToken = state.rollToken + 1
 	local myToken = state.rollToken
+	PlusOne.TouchSessionActivity()
 
 	if not (opts and opts.silent) then
 		local itemText = state.itemLink or state.itemName
@@ -1177,6 +1230,29 @@ local function AppendHistory(db, player, itemLink, itemID, modeLabel, delta, plu
 	return rec
 end
 
+local function PostAwardCleanup(winner, awardedItem, mlOk, mlReason)
+	if not mlOk and mlReason == "no_loot_open"
+		and core.DB and core.DB.defaults and core.DB.defaults.AutoAwardLoot
+		and CommDKP.QueuePendingTradeLoot
+	then
+		pcall(CommDKP.QueuePendingTradeLoot, CommDKP, winner, awardedItem)
+	end
+	if type(state.corpseLoot) == "table" and #state.corpseLoot > 0 then
+		local _, awardedLink, _, awardedID = PlusOne.ParseItem(awardedItem)
+		for i = 1, #state.corpseLoot do
+			local entry = state.corpseLoot[i]
+			if entry and ((awardedLink and entry.link == awardedLink) or (awardedID and entry.itemID and tonumber(entry.itemID) == tonumber(awardedID))) then
+				table.remove(state.corpseLoot, i)
+				break
+			end
+		end
+		if not state.active and #state.corpseLoot > 0 then
+			PlusOne.ClearRollers()
+			PlusOne.SetActiveItem(state.corpseLoot[1].link)
+		end
+	end
+end
+
 function PlusOne.AwardSR(winner, item, note, opts)
 	local db = PlusOne.EnsureDB()
 	local normWinner, resolvedItem = ResolveAwardTarget(winner, item)
@@ -1209,6 +1285,7 @@ function PlusOne.AwardSR(winner, item, note, opts)
 
 	PlusOne.ConsumeSoftRes(storedName, resolvedItem or state)
 	local hist = AppendHistory(db, storedName, displayItem, id, "SR", delta, newVal, note)
+	PlusOne.TouchSessionActivity()
 
 	if state.active then
 		state.rollToken = state.rollToken + 1
@@ -1233,6 +1310,7 @@ function PlusOne.AwardSR(winner, item, note, opts)
 	if not mlOk and mlReason == "candidate_not_eligible" and not (opts and opts.silent) then
 		SafePrint("Master Loot could not deliver to " .. tostring(storedName) .. " (ineligible or out of range).")
 	end
+	PostAwardCleanup(storedName, displayItem, mlOk, mlReason)
 
 	if RefreshWindow then RefreshWindow() end
 	if RefreshSRWindow then RefreshSRWindow() end
@@ -1251,6 +1329,7 @@ function PlusOne.AwardMS(winner, item, note, opts)
 
 	local newVal, storedName = PlusOne.AdjustPlusOne(normWinner, 1)
 	local hist = AppendHistory(db, storedName or normWinner, displayItem, id, "MS", 1, newVal, note)
+	PlusOne.TouchSessionActivity()
 
 	if state.active then
 		state.rollToken = state.rollToken + 1
@@ -1268,6 +1347,7 @@ function PlusOne.AwardMS(winner, item, note, opts)
 	if not mlOk and mlReason == "candidate_not_eligible" and not (opts and opts.silent) then
 		SafePrint("Master Loot could not deliver to " .. tostring(storedName or normWinner) .. " (ineligible or out of range).")
 	end
+	PostAwardCleanup(storedName or normWinner, displayItem, mlOk, mlReason)
 
 	if RefreshWindow then RefreshWindow() end
 	return newVal, hist
@@ -1287,6 +1367,7 @@ function PlusOne.AwardPrioOrOS(winner, item, reason, opts)
 	local cur = PlusOne.GetPlusOne(key)
 	local modeLabel = (type(reason) == "string" and reason ~= "") and reason or "OS / Tank-Healer Prio"
 	local hist = AppendHistory(db, key, displayItem, id, modeLabel, 0, cur, reason)
+	PlusOne.TouchSessionActivity()
 
 	if state.active then
 		state.rollToken = state.rollToken + 1
@@ -1304,6 +1385,7 @@ function PlusOne.AwardPrioOrOS(winner, item, reason, opts)
 	if not mlOk and mlReason == "candidate_not_eligible" and not (opts and opts.silent) then
 		SafePrint("Master Loot could not deliver to " .. tostring(key) .. " (ineligible or out of range).")
 	end
+	PostAwardCleanup(key, displayItem, mlOk, mlReason)
 
 	if RefreshWindow then RefreshWindow() end
 	return cur, hist
@@ -1329,7 +1411,15 @@ local function IsMasterLooterOrLeader()
 	return false
 end
 
-function PlusOne.CaptureOpenLoot()
+function PlusOne.ShouldAutoOpenOnLoot()
+	if type(_G.IsInRaid) ~= "function" or not _G.IsInRaid() then return false end
+	if CommDKP.IsMessagingRestricted and CommDKP:IsMessagingRestricted() then return false end
+	if not (CommDKP.GetActiveLootSystem and CommDKP:GetActiveLootSystem() == "PLUSONE") then return false end
+	if not (CommDKP.IsLootAnnouncer and CommDKP:IsLootAnnouncer(nil) == true) then return false end
+	return true
+end
+
+function PlusOne.CaptureOpenLoot(fromLootOpened)
 	if type(_G.GetNumLootItems) ~= "function" or type(_G.GetLootSlotLink) ~= "function" then
 		return {}
 	end
@@ -1377,10 +1467,46 @@ function PlusOne.CaptureOpenLoot()
 	end
 
 	state.corpseLoot = items
-	if not state.active and #items > 0 and (state.itemLink == nil or state.itemLink == "") then
-		PlusOne.SetActiveItem(items[1].link)
+	if not state.active and #items > 0 then
+		local curOnCorpse = false
+		if state.itemLink and state.itemLink ~= "" then
+			for _, it in ipairs(items) do
+				if it.link == state.itemLink or (state.itemID and it.itemID and tonumber(it.itemID) == tonumber(state.itemID)) then
+					curOnCorpse = true
+					break
+				end
+			end
+		end
+		if not curOnCorpse or state.itemLink == nil or state.itemLink == "" then
+			PlusOne.ClearRollers()
+			PlusOne.SetActiveItem(items[1].link)
+		elseif RefreshWindow then
+			RefreshWindow()
+		end
 	elseif RefreshWindow then
 		RefreshWindow()
+	end
+
+	if fromLootOpened == true and #items > 0 and PlusOne.ShouldAutoOpenOnLoot() then
+		local hasBossDrop = false
+		for _, it in ipairs(items) do
+			if (tonumber(it.quality) or 0) >= 3 then
+				hasBossDrop = true
+				break
+			end
+		end
+		if hasBossDrop then
+			local function OpenDeferred()
+				if PlusOne.ShouldAutoOpenOnLoot() then
+					PlusOne.ShowWindow()
+				end
+			end
+			if _G.C_Timer and type(_G.C_Timer.After) == "function" then
+				_G.C_Timer.After(0, OpenDeferred)
+			else
+				OpenDeferred()
+			end
+		end
 	end
 	return items
 end
@@ -1989,6 +2115,7 @@ function PlusOne.GetWindow()
 end
 
 function PlusOne.ShowWindow()
+	PlusOne.CheckSessionExpiry()
 	local f = CreatePlusOneWindow()
 	if not f then return nil end
 	f:Show()
@@ -3070,6 +3197,7 @@ local function EnsureEventFrame()
 	if eventFrame or type(_G.CreateFrame) ~= "function" then return end
 	eventFrame = _G.CreateFrame("Frame", "TouchinTipsPlusOneEventFrame")
 	eventFrame:RegisterEvent("ADDON_LOADED")
+	eventFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
 	eventFrame:RegisterEvent("CHAT_MSG_SYSTEM")
 	eventFrame:RegisterEvent("CHAT_MSG_WHISPER")
 	eventFrame:RegisterEvent("LOOT_OPENED")
@@ -3077,8 +3205,11 @@ local function EnsureEventFrame()
 		if event == "ADDON_LOADED" then
 			if arg1 == addonName then
 				PlusOne.EnsureDB()
+				PlusOne.CheckSessionExpiry()
 				PlusOne.HookCommands()
 			end
+		elseif event == "PLAYER_ENTERING_WORLD" then
+			PlusOne.CheckSessionExpiry()
 		elseif event == "CHAT_MSG_SYSTEM" then
 			if state.active then
 				PlusOne.ProcessSystemRoll(arg1)
@@ -3086,7 +3217,8 @@ local function EnsureEventFrame()
 		elseif event == "CHAT_MSG_WHISPER" then
 			PlusOne.HandleWhisper(arg1, arg2)
 		elseif event == "LOOT_OPENED" then
-			PlusOne.CaptureOpenLoot()
+			PlusOne.CheckSessionExpiry()
+			PlusOne.CaptureOpenLoot(true)
 		end
 	end)
 end
