@@ -2771,3 +2771,160 @@ function CommDKP:DKPTable_Set(tar, field, value, loot)                -- updates
 	end
 	CommDKP:DKPTable_Update()
 end
+
+CommDKP.LOCKED_BASELINES = {
+	modes = {
+		mode = "Minimum Bid Values",
+		costvalue = "Integer",
+		CostSelection = "First Bidder",
+		channels = { raid = true, whisper = false, guild = false },
+		BroadcastBids = true,
+		AnnounceBid = true,
+		AnnounceBidName = true,
+		AnnounceRaidWarning = false,
+		DeclineLowerBids = true,
+		AntiSnipe = 15,
+		SubZeroBidding = false,
+		AllowNegativeBidders = false,
+		AddToNegative = false,
+		increment = 0,
+		rounding = 0,
+		Inflation = 0,
+		StandbyOptIn = false,
+		OnlineOnly = true,
+		SameZoneOnly = false,
+		AutoAward = true,
+	},
+	DKPBonus = {
+		BossKillBonus = 10,
+		NewBossKillBonus = 10,
+		OnTimeBonus = 0,
+		CompletionBonus = 0,
+		IntervalBonus = 0,
+		GiveRaidStart = false,
+		GiveRaidEnd = false,
+		IncStandby = true,
+		AutoIncStandby = true,
+		StandbyPercentage = 100,
+		DecayPercentage = 20,
+		UnexcusedAbsence = -20,
+		BidTimer = 30,
+	},
+	MinBidBySlot = {
+		TwoHanded = 35,
+		OneHanded = 25,
+		Trinket = 25,
+		Head = 20,
+		Chest = 20,
+		Legs = 20,
+		Shoulders = 15,
+		Hands = 15,
+		Belt = 15,
+		Boots = 15,
+		Bracers = 15,
+		Neck = 15,
+		Cloak = 15,
+		Ring = 15,
+		OffHand = 15,
+		Range = 15,
+		Other = 10,
+	},
+	MaxBidBySlot = {
+		TwoHanded = 0,
+		OneHanded = 0,
+		Trinket = 0,
+		Head = 0,
+		Chest = 0,
+		Legs = 0,
+		Shoulders = 0,
+		Hands = 0,
+		Belt = 0,
+		Boots = 0,
+		Bracers = 0,
+		Neck = 0,
+		Cloak = 0,
+		Ring = 0,
+		OffHand = 0,
+		Range = 0,
+		Other = 0,
+	},
+	defaults = {
+		CustomMinBid = false,
+		CustomMaxBid = false,
+		DecreaseDisenchantValue = false,
+	},
+}
+
+local function WipeTableContents(t)
+	if type(t) ~= "table" then return end
+	if type(wipe) == "function" then
+		wipe(t)
+		return
+	end
+	for k in pairs(t) do
+		t[k] = nil
+	end
+end
+
+function CommDKP:EnforceLockedBaselines()
+	local B = CommDKP.LOCKED_BASELINES
+	if type(core.DB) ~= "table" then return false end
+
+	if type(core.DB.modes) ~= "table" then core.DB.modes = {} end
+	for k, v in pairs(B.modes) do
+		if k == "channels" then
+			if type(core.DB.modes.channels) ~= "table" then core.DB.modes.channels = {} end
+			for ck, cv in pairs(v) do
+				core.DB.modes.channels[ck] = cv
+			end
+		else
+			core.DB.modes[k] = v
+		end
+	end
+
+	if type(core.DB.DKPBonus) ~= "table" then core.DB.DKPBonus = {} end
+	for k, v in pairs(B.DKPBonus) do
+		core.DB.DKPBonus[k] = v
+	end
+
+	if type(core.DB.MinBidBySlot) ~= "table" then core.DB.MinBidBySlot = {} end
+	for k, v in pairs(B.MinBidBySlot) do
+		core.DB.MinBidBySlot[k] = v
+	end
+
+	if type(core.DB.MaxBidBySlot) ~= "table" then core.DB.MaxBidBySlot = {} end
+	for k, v in pairs(B.MaxBidBySlot) do
+		core.DB.MaxBidBySlot[k] = v
+	end
+
+	if type(core.DB.defaults) ~= "table" then core.DB.defaults = {} end
+	for k, v in pairs(B.defaults) do
+		core.DB.defaults[k] = v
+	end
+
+	local function WipeBidTable(tbl)
+		if type(tbl) ~= "table" or type(CommDKP.GetTable) ~= "function" then return end
+		local okCur, cur = pcall(CommDKP.GetTable, CommDKP, tbl, true)
+		if okCur and type(cur) == "table" then
+			WipeTableContents(cur)
+		end
+		if type(CommDKP.GetGuildTeamList) == "function" then
+			local okTeams, teams = pcall(CommDKP.GetGuildTeamList, CommDKP)
+			if okTeams and type(teams) == "table" then
+				for _, tm in ipairs(teams) do
+					local tid = type(tm) == "table" and tm[1] ~= nil and tostring(tm[1]) or nil
+					if tid then
+						local okT, bucket = pcall(CommDKP.GetTable, CommDKP, tbl, true, tid)
+						if okT and type(bucket) == "table" then
+							WipeTableContents(bucket)
+						end
+					end
+				end
+			end
+		end
+	end
+
+	WipeBidTable(CommDKP_MinBids)
+	WipeBidTable(CommDKP_MaxBids)
+	return true
+end

@@ -632,21 +632,11 @@ function CommDKP:GetItemLocBid(from, itemLink)
 end
 
 function CommDKP:GetMinBid(itemLink)
-  local itemPrice = CommDKP:GetItemPrice(itemLink);
-  if itemPrice then
-    return itemPrice.minBid
-  end
-
   return CommDKP:GetItemLocBid(core.DB.MinBidBySlot, itemLink)
 end
 
 function CommDKP:GetMaxBid(itemLink)
-  local itemPrice = CommDKP:GetItemPrice(itemLink);
-  if itemPrice then
-    return itemPrice.maxBid
-  end
-
-  return CommDKP:GetItemLocBid(core.DB.MaxBidBySlot, itemLink)
+  return 0
 end
 
 -- AD-45 §6.6: header widths and labels follow the style of the current mode (roll / min / static). Re-run on every
@@ -679,18 +669,13 @@ local function ApplyBidControls(f)
   if not (f and f.minBid and f.minBidHeader) then return end   -- non-officers get a bare frame (widgets are built under core.IsOfficer)
   mode = core.DB.modes.mode                                   -- refresh the module upvalue
   local isMin = CommDKP.RollRules.BidStyle(core.DB.modes) == "min"
-  local ab, ft = f.cdkpAb, f.cdkpFt
   f.minBidHeader:SetText(isMin and L["MINIMUMBID"] or "")
   f.minBid:SetShown(isMin)
-  f.maxBidHeader:SetShown(isMin)
-  f.maxBid:SetShown(isMin)
-  if not isMin then f.CustomMaxBid:Hide() end                 -- ToggleBidWindow shows it when an item is loaded
-  f.CustomMinBid:ClearAllPoints()
-  if isMin then
-    f.CustomMinBid:SetParent(ab); f.CustomMinBid:SetPoint("LEFT", f.minBid, "RIGHT", 10, 0)
-  else
-    f.CustomMinBid:SetParent(ft); f.CustomMinBid:SetPoint("LEFT", f.cost, "RIGHT", 10, 0)
-  end
+  f.maxBidHeader:Hide()
+  f.maxBid:SetText("0")
+  f.maxBid:Hide()
+  f.CustomMinBid:Hide()
+  f.CustomMaxBid:Hide()
   f.cost.perc:SetShown(core.DB.modes.costvalue == "Percent")
 end
 
@@ -729,8 +714,7 @@ function CommDKP:ToggleBidWindow(loot, lootIcon, itemName)
     if CommDKP.FocusWindow then CommDKP:FocusWindow(core.BiddingWindow) end   -- UX §9.1.4: floaters -> MEDIUM
 
     if loot then
-      local _, _, _, _, key = CommDKP:ParseItemLink(loot); itemID = key   -- AD-12.3: string MinBids key
-       Bids_Submitted = {}
+      Bids_Submitted = {}
       if core.DB.modes.BroadcastBids then
         ShareBids()
       end
@@ -739,102 +723,22 @@ function CommDKP:ToggleBidWindow(loot, lootIcon, itemName)
       CurrItemIcon = lootIcon
       CurZone = GetRealZoneText()
 
-      
-      if mode == "Minimum Bid Values" or (mode == "Zero Sum" and core.DB.modes.ZeroSumBidType == "Minimum Bid") then
-        
-        -- Max bid values
-        local search_max = CommDKP:Table_Search(CommDKP:GetTable(CommDKP_MaxBids, true), itemName)
-        if search_max then
-          maxBid = CommDKP:GetTable(CommDKP_MaxBids, true)[search_max[1][1]].maxbid
-        else
-          maxBid = CommDKP:GetMaxBid(CurrItemForBid)
-        end
-        
-        -- search min bid value(item cost)
-        local search_min = CommDKP:GetTable(CommDKP_MinBids, true)[itemID];
-        if search_min then
-          minBid = CommDKP:GetTable(CommDKP_MinBids, true)[itemID].minbid
-        else
-          minBid = CommDKP:GetMinBid(CurrItemForBid);
-        end
-      elseif mode == "Static Item Values" or mode == "Roll Based Bidding" or (mode == "Zero Sum" and core.DB.modes.ZeroSumBidType == "Static") then
-        
-        -- search min bid value(item cost)
-        local search_min = CommDKP:GetTable(CommDKP_MinBids, true)[itemID];
-        if search_min then
-          minBid = CommDKP:GetTable(CommDKP_MinBids, true)[itemID].minbid
-        else
-          minBid = CommDKP:GetMinBid(CurrItemForBid);
-        end
-      else
-        minBid = CommDKP:GetMinBid(CurrItemForBid);
-        maxBid = CommDKP:GetMaxBid(CurrItemForBid);
-      end
-      
-      if mode == "Minimum Bid Values" or (mode == "Zero Sum" and core.DB.modes.ZeroSumBidType == "Minimum Bid") then
-        core.BiddingWindow.CustomMinBid:Show();
-        core.BiddingWindow.CustomMinBid:SetChecked(core.DB.defaults.CustomMinBid)
-        core.BiddingWindow.CustomMinBid:SetScript("OnClick", function(self)
-          if self:GetChecked() == true then
-            core.BiddingWindow.minBid:SetText(CommDKP_round(minBid, core.DB.modes.rounding))
-          else
-            core.BiddingWindow.minBid:SetText(CommDKP:GetMinBid(CurrItemForBid))
-          end
-          core.DB.defaults.CustomMinBid = self:GetChecked();
-        end)
+      minBid = CommDKP:GetMinBid(CurrItemForBid) or 0;
+      maxBid = 0;
 
-        core.BiddingWindow.CustomMaxBid:Show();
-        core.BiddingWindow.CustomMaxBid:SetChecked(core.DB.defaults.CustomMaxBid)
-        core.BiddingWindow.CustomMaxBid:SetScript("OnClick", function(self)
-          if self:GetChecked() == true then
-            core.BiddingWindow.maxBid:SetText(CommDKP_round(maxBid, core.DB.modes.rounding))
-          else
-            local behavior = core.DB.modes.MaxBehavior
-            local dkpValue = 0;
-
-            if behavior == "Max DKP" then
-                dkpValue = "MAX";
-            else
-              dkpValue = CommDKP_round(CommDKP:GetMaxBid(CurrItemForBid), core.DB.modes.rounding);
-            end
-            core.BiddingWindow.maxBid:SetText(dkpValue);
-          end
-          core.DB.defaults.CustomMaxBid = self:GetChecked();
-        end)
-      elseif mode == "Static Item Values" or mode == "Roll Based Bidding" or (mode == "Zero Sum" and core.DB.modes.ZeroSumBidType == "Static") then
-        core.BiddingWindow.CustomMinBid:Show();
-        core.BiddingWindow.CustomMinBid:SetChecked(core.DB.defaults.CustomMinBid)
-        core.BiddingWindow.CustomMinBid:SetScript("OnClick", function(self)
-          if self:GetChecked() == true then
-            core.BiddingWindow.cost:SetText(CommDKP_round(minBid, core.DB.modes.rounding))
-          else
-            core.BiddingWindow.cost:SetText(CommDKP:GetMinBid(CurrItemForBid))
-          end
-          core.DB.defaults.CustomMinBid = not core.DB.defaults.CustomMinBid;
-        end)
-      end
+      core.BiddingWindow.CustomMinBid:Hide();
+      core.BiddingWindow.CustomMaxBid:Hide();
+      core.BiddingWindow.maxBidHeader:Hide();
+      core.BiddingWindow.maxBid:Hide();
+      core.BiddingWindow.maxBid:SetText("0");
 
       if mode == "Minimum Bid Values" or (mode == "Zero Sum" and core.DB.modes.ZeroSumBidType == "Minimum Bid") then
         core.BiddingWindow.minBid:SetText(CommDKP_round(minBid, core.DB.modes.rounding))
-
-        local behavior = core.DB.modes.MaxBehavior
-        local dkpValue = 0;
-
-        if not core.DB.defaults.CustomMaxBid then
-          if behavior == "Max DKP" then
-              dkpValue = "MAX";
-          else
-            dkpValue = CommDKP_round(maxBid, core.DB.modes.rounding);
-          end
-          core.BiddingWindow.maxBid:SetText(dkpValue);
-        else
-          core.BiddingWindow.maxBid:SetText(CommDKP_round(maxBid, core.DB.modes.rounding))
-        end
       end
 
       core.BiddingWindow.cost:SetText(CommDKP_round(minBid, core.DB.modes.rounding))
       core.BiddingWindow.itemName:SetText(itemName)
-      core.BiddingWindow.bidTimer:SetText(core.DB.DKPBonus.BidTimer)
+      core.BiddingWindow.bidTimer:SetText(tostring((core.DB and core.DB.DKPBonus and core.DB.DKPBonus.BidTimer) or 30))
       ResetBiddingBoss()
       UpdateBidWindow()
       core.BiddingWindow.ItemTooltipButton:SetSize(core.BiddingWindow.itemIcon:GetWidth() + core.BiddingWindow.item:GetStringWidth() + 10, core.BiddingWindow.item:GetHeight());
@@ -848,6 +752,8 @@ function CommDKP:ToggleBidWindow(loot, lootIcon, itemName)
         GameTooltip:Hide()
       end)
     else
+      core.BiddingWindow.maxBid:SetText("0")
+      core.BiddingWindow.bidTimer:SetText(tostring((core.DB and core.DB.DKPBonus and core.DB.DKPBonus.BidTimer) or 30))
       UpdateBidWindow()
     end
 
@@ -877,48 +783,6 @@ local function StartBidding()
 
     if core.DB.defaults.AutoOpenBid then  -- toggles bid window if option is set to
       CommDKP:BidInterface_Toggle()
-    end
-    local _, _, _, _, itemID = CommDKP:ParseItemLink(CurrItemForBid)   -- AD-13.4: string itemKey, cold-cache safe
-
-    local search_min = CommDKP:GetTable(CommDKP_MinBids, true)[itemID];
-    local val_min = CommDKP:GetMinBid(CurrItemForBid);
-    local search_max = CommDKP:Table_Search(CommDKP:GetTable(CommDKP_MaxBids, true), core.BiddingWindow.itemName:GetText(), "item")
-    local val_max = CommDKP:GetMaxBid(CurrItemForBid);
-
-    -- Min
-    if not search_min and core.BiddingWindow.minBid:GetNumber() ~= tonumber(val_min) then
-      CommDKP:GetTable(CommDKP_MinBids, true)[itemID] = {item=core.BiddingWindow.itemName:GetText(), minbid=core.BiddingWindow.minBid:GetNumber(), link=CurrItemForBid};
-      core.BiddingWindow.CustomMinBid:SetShown(true);
-      core.BiddingWindow.CustomMinBid:SetChecked(core.DB.defaults.CustomMinBid);
-    elseif search_min and core.BiddingWindow.minBid:GetNumber() ~= tonumber(val_min) and core.BiddingWindow.CustomMinBid:GetChecked() == true then
-      if CommDKP:GetTable(CommDKP_MinBids, true)[itemID].minbid ~= core.BiddingWindow.minBid:GetNumber() then
-        CommDKP:GetTable(CommDKP_MinBids, true)[itemID].minbid = core.BiddingWindow.minBid:GetNumber();
-        core.BiddingWindow.CustomMinBid:SetShown(true);
-        core.BiddingWindow.CustomMinBid:SetChecked(core.DB.defaults.CustomMinBid);
-      end
-    end
-
-    if search_min and core.BiddingWindow.CustomMinBid:GetChecked() == false then
-      CommDKP:GetTable(CommDKP_MinBids, true)[itemID] = {}
-      core.BiddingWindow.CustomMinBid:SetShown(false);
-    end
-
-    -- Max
-    if not search_max and core.BiddingWindow.maxBid:GetNumber() ~= tonumber(val_max) then
-      tinsert(CommDKP:GetTable(CommDKP_MaxBids, true), {item=core.BiddingWindow.itemName:GetText(), maxbid=core.BiddingWindow.maxBid:GetNumber()})
-      core.BiddingWindow.CustomMaxBid:SetShown(true);
-      core.BiddingWindow.CustomMaxBid:SetChecked(core.DB.defaults.CustomMaxBid);
-    elseif search_max and core.BiddingWindow.maxBid:GetNumber() ~= tonumber(val_max) and core.BiddingWindow.CustomMaxBid:GetChecked() == true then
-      if CommDKP:GetTable(CommDKP_MaxBids, true)[search_max[1][1]].maxbid ~= core.BiddingWindow.maxBid:GetNumber() then
-        CommDKP:GetTable(CommDKP_MaxBids, true)[search_max[1][1]].maxbid = core.BiddingWindow.maxBid:GetNumber();
-        core.BiddingWindow.CustomMaxBid:SetShown(true);
-        core.BiddingWindow.CustomMaxBid:SetChecked(core.DB.defaults.CustomMaxBid);
-      end
-    end
-
-    if search_max and core.BiddingWindow.CustomMaxBid:GetChecked() == false then
-      table.remove(CommDKP:GetTable(CommDKP_MaxBids, true), search_max[1][1])
-      core.BiddingWindow.CustomMaxBid:SetShown(false);
     end
   else
     if core.DB.modes.costvalue == "Percent" then perc = "%" else perc = " DKP" end;
@@ -1112,8 +976,9 @@ function CommDKP:ClearBidWindow()
     core.BiddingWindow.minBid:SetText("")
     core.BiddingWindow.CustomMaxBid:Hide();
     core.BiddingWindow.maxBid:ClearFocus();
-    core.BiddingWindow.maxBid:SetText("")
+    core.BiddingWindow.maxBid:SetText("0")
   end
+  core.BiddingWindow.bidTimer:SetText(tostring((core.DB and core.DB.DKPBonus and core.DB.DKPBonus.BidTimer) or 30))
   for i=1, numrows do
     W.SetRowSelected(core.BiddingWindow.bidTable.Rows[i], false)
   end
@@ -1823,6 +1688,9 @@ function CommDKP:CreateBidWindow()
       f.minBid:SetScript("OnEscapePressed", function(self)    -- clears focus on esc
         self:ClearFocus()
       end)
+      f.minBid:SetScript("OnEditFocusGained", function(self)
+        self:ClearFocus()
+      end)
       f.minBid:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT");
         GameTooltip:SetText(L["MINIMUMBID"], 0.25, 0.75, 0.90, 1, true);
@@ -1834,12 +1702,13 @@ function CommDKP:CreateBidWindow()
       f.minBid:SetScript("OnLeave", function(self)
         GameTooltip:Hide()
       end)
+      f.minBid:EnableMouse(false)
       W.StyleEditBox(f.minBid, { numeric = true })
       f.minBid:Hide()
     end
 
     f.CustomMinBid = W.CreateCheckbox(ab, nil, L["CUSTOM"]);
-    f.CustomMinBid:SetChecked(true)
+    f.CustomMinBid:SetChecked(false)
     f.CustomMinBid:Hide();
     f.CustomMinBid:SetScript("OnEnter", function(self)
       GameTooltip:SetOwner(self, "ANCHOR_RIGHT");
@@ -1852,7 +1721,7 @@ function CommDKP:CreateBidWindow()
       GameTooltip:Hide()
     end)
 
-    -- Max Bid
+    -- Max Bid (permanently hidden, locked at "0")
     do
       f.maxBidHeader = W.CreateText(ab, "label", L["MAXIMUMBID"], "LEFT")
       f.maxBidHeader:SetPoint("TOPLEFT", ab, "TOPLEFT", 180, -6);
@@ -1870,6 +1739,9 @@ function CommDKP:CreateBidWindow()
       f.maxBid:SetScript("OnEscapePressed", function(self)    -- clears focus on esc
         self:ClearFocus()
       end)
+      f.maxBid:SetScript("OnEditFocusGained", function(self)
+        self:ClearFocus()
+      end)
       f.maxBid:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT");
         GameTooltip:SetText(L["MAXIMUMBID"], 0.25, 0.75, 0.90, 1, true);
@@ -1881,14 +1753,16 @@ function CommDKP:CreateBidWindow()
       f.maxBid:SetScript("OnLeave", function(self)
         GameTooltip:Hide()
       end)
+      f.maxBid:EnableMouse(false)
       W.StyleEditBox(f.maxBid, { numeric = true })
+      f.maxBid:SetText("0")
       f.maxBidHeader:Hide()
       f.maxBid:Hide()
     end
 
     f.CustomMaxBid = W.CreateCheckbox(ab, nil, L["CUSTOM"]);
     f.CustomMaxBid:SetPoint("LEFT", f.maxBid, "RIGHT", 10, 0);
-    f.CustomMaxBid:SetChecked(core.DB.defaults.CustomMaxBid)
+    f.CustomMaxBid:SetChecked(false)
     f.CustomMaxBid:Hide();
     f.CustomMaxBid:SetScript("OnEnter", function(self)
       GameTooltip:SetOwner(self, "ANCHOR_RIGHT");
@@ -1917,7 +1791,7 @@ function CommDKP:CreateBidWindow()
       f.bidTimer:SetScript("OnEscapePressed", function(self)    -- clears focus on esc
         self:ClearFocus()
       end)
-      f.bidTimer:SetScript("OnEscapePressed", function(self)    -- clears focus on esc
+      f.bidTimer:SetScript("OnEditFocusGained", function(self)
         self:ClearFocus()
       end)
       f.bidTimer:SetScript("OnEnter", function(self)
@@ -1937,7 +1811,9 @@ function CommDKP:CreateBidWindow()
     f.bidTimer:SetScript("OnLeave", function(self)
       GameTooltip:Hide()
     end)
+    f.bidTimer:EnableMouse(false)
     W.StyleEditBox(f.bidTimer, { numeric = true })
+    f.bidTimer:SetText(tostring((core.DB and core.DB.DKPBonus and core.DB.DKPBonus.BidTimer) or 30))
 
     f.bidTimerFooter = W.CreateText(ab, "caption", L["SECONDS"], "LEFT", "textMuted")
     f.bidTimerFooter:SetPoint("LEFT", f.bidTimer, "RIGHT", 5, 0);

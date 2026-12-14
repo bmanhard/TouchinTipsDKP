@@ -79,8 +79,8 @@ local SIDE_TAB_ICONS = {
 }
 CommDKP.SideTabIcons = SIDE_TAB_ICONS
 
--- Single guild-pool order (Manage Team tab hidden):
-local MAIN_SIDE_TAB_ORDER = { 1, 3, 2, 4, 5, 6, 7 }
+-- Single guild-pool order (Pricing and Manage Team tabs hidden):
+local MAIN_SIDE_TAB_ORDER = { 1, 3, 2, 4, 5, 6 }
 CommDKP.MainSideTabOrder = MAIN_SIDE_TAB_ORDER   -- read-only; exported for H133
 
 -- Pane switch shared by both tab hosts: shows pane `id` in frame.ScrollFrame, hides the previous one,

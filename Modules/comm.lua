@@ -693,7 +693,8 @@ function CommDKP:AllTabsReceived(commObject, sender)   -- AD-15.5(a)
         core.DB["teams"] = commObject.Teams;
 
         if follow then CommDKP:SetCurrentTeam(commObject.CurrentTeam) end   -- AD-36.5.5 (BR-28.16): team-scoped
-        
+        if CommDKP.EnforceLockedBaselines then CommDKP:EnforceLockedBaselines() end
+
         CommDKP:FilterDKPTable(core.currentSort, "reset")
         CommDKP:StatusVerify_Update()
       end,
@@ -746,10 +747,12 @@ function CommDKP:AllTabsReceived(commObject, sender)   -- AD-15.5(a)
 
     core.DB["teams"] = commObject.Teams;
     if follow then CommDKP:SetCurrentTeam(commObject.CurrentTeam) end   -- AD-36.5.5 (BR-28.16): team-scoped
+    if CommDKP.EnforceLockedBaselines then CommDKP:EnforceLockedBaselines() end
     CommDKP:FilterDKPTable(core.currentSort, "reset");
     CommDKP:StatusVerify_Update();
   end
   
+  if CommDKP.EnforceLockedBaselines then CommDKP:EnforceLockedBaselines() end
   print("[TouchinTips DKP] COMMS: Full broadcast receive finished for team "..CommDKP:GetTeamName(commObject.CurrentTeam));
   -- AD-30.1.3(b) (F-7): outside the popup branch, so it also runs when the user declines.
   CommDKP:QueueTalentSend("broadcast")
@@ -1295,6 +1298,16 @@ function CommDKP:RaidTimeReceived(commObject, sender)
         core.DB.DKPBonus.IncStandby = arg6;
       end
 
+      if CommDKP.EnforceLockedBaselines then CommDKP:EnforceLockedBaselines() end
+      if CommDKP.ConfigTab2.RaidTimerContainer then
+        local rtc = CommDKP.ConfigTab2.RaidTimerContainer
+        if rtc.interval and core.DB.modes then rtc.interval:SetNumber(core.DB.modes.increment or 0) end
+        if rtc.bonusvalue and core.DB.DKPBonus then rtc.bonusvalue:SetNumber(core.DB.DKPBonus.IntervalBonus or 0) end
+        if rtc.StartBonus and core.DB.DKPBonus then rtc.StartBonus:SetChecked(core.DB.DKPBonus.GiveRaidStart) end
+        if rtc.EndRaidBonus and core.DB.DKPBonus then rtc.EndRaidBonus:SetChecked(core.DB.DKPBonus.GiveRaidEnd) end
+        if rtc.StandbyInclude and core.DB.DKPBonus then rtc.StandbyInclude:SetChecked(core.DB.DKPBonus.IncStandby) end
+      end
+
       CommDKP:StartRaidTimer(arg1, nil, nil, nil, nil, true)    -- AD-42 §2.3: mirrored, never this client's claim
     elseif command == "stop" then
       CommDKP:StopRaidTimer(true)
@@ -1741,6 +1754,7 @@ function CommDKP:MinBidReceived(commObject, fromJournal)
         end
       end
     end
+    if CommDKP.EnforceLockedBaselines then CommDKP:EnforceLockedBaselines() end
     if CommDKP.RefreshOptionsUI then CommDKP:RefreshOptionsUI() end
   end
 end
@@ -1769,6 +1783,7 @@ function CommDKP:MaxbidReceived(commObject, fromJournal)
         end
       end
     end
+    if CommDKP.EnforceLockedBaselines then CommDKP:EnforceLockedBaselines() end
     if CommDKP.RefreshOptionsUI then CommDKP:RefreshOptionsUI() end
   end
 end
@@ -1806,6 +1821,7 @@ function CommDKP:SetPriceReceived(commObject)
 
   CommDKP:GetTable(CommDKP_MinBids, true, commObject.CurrentTeam)[itemID] = _objSetPrice;
 
+  if CommDKP.EnforceLockedBaselines then CommDKP:EnforceLockedBaselines() end
   CommDKP:RefreshPriceTable();	-- AD-25 (S6)
 
 end
@@ -1823,6 +1839,7 @@ function CommDKP:DKPModesReceived(commObject)
   core.DB.modes = commObject.Data[1]
   core.DB.DKPBonus = commObject.Data[2]
   core.DB.raiders = commObject.Data[3]
+  if CommDKP.EnforceLockedBaselines then CommDKP:EnforceLockedBaselines() end
   if CommDKP.RefreshOptionsUI then CommDKP:RefreshOptionsUI() end
   if CommDKP.RefreshModesWindow then                                   -- AD-35.6 (BR-27.7)
     local okM, errM = pcall(CommDKP.RefreshModesWindow, CommDKP)

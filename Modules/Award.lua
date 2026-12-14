@@ -8,31 +8,7 @@ local DD = CommDKP.DD                     -- AD-16.3: selector protocol (team / 
 local W = CommDKP.Widgets
 
 local function SetItemPrice(cost, loot)
-	-- AD-12.3: cold-cache safe; MinBids is keyed by the STRING item ID (itemKey).
-	local itemName, itemLink, itemIcon, _, itemID = CommDKP:ParseItemLink(loot)
-	if not itemID then return end
-	local cost = cost;
-
-	local search = CommDKP:GetTable(CommDKP_MinBids, true)[itemID];
-	local newItem = {item=itemName, minbid=cost, link=itemLink, icon=itemIcon, disenchants=0, lastbid=cost, itemID = itemID}
-
-	if not search then
-		CommDKP:GetTable(CommDKP_MinBids, true)[itemID] = newItem;
-	elseif search then
-		CommDKP:GetTable(CommDKP_MinBids, true)[itemID].minbid = CommDKP_round(cost, core.DB.modes.rounding);
-		CommDKP:GetTable(CommDKP_MinBids, true)[itemID].lastbid = CommDKP_round(cost, core.DB.modes.rounding);
-		CommDKP:GetTable(CommDKP_MinBids, true)[itemID].link = itemLink;
-		CommDKP:GetTable(CommDKP_MinBids, true)[itemID].icon = itemIcon;
-		CommDKP:GetTable(CommDKP_MinBids, true)[itemID].item = itemName;
-		CommDKP:GetTable(CommDKP_MinBids, true)[itemID].itemID = itemID;
-		if cost == 0 then
-			CommDKP:GetTable(CommDKP_MinBids, true)[itemID].disenchants = 0;
-		end
-		newItem = CommDKP:GetTable(CommDKP_MinBids, true)[itemID];
-	end
-	CommDKP:RefreshPriceTable();	-- AD-25 (S4)
-	CommDKP.Sync:SendData("CommDKPSetPrice", newItem);
-
+	-- Per-item minimum bid overrides are locked off in TouchinTipsDKP (slot baselines only).
 end
 
 local function AwardItem(player, cost, boss, zone, loot, reassign)
@@ -162,63 +138,11 @@ local function AwardItem(player, cost, boss, zone, loot, reassign)
 		CommDKP:LootHistory_Reset();
 		CommDKP:LootHistory_Update(L["NOFILTER"])
 
-		if core.BiddingWindow and core.BiddingWindow:IsShown() then  -- runs below if award is through bidding window (update minbids and zerosum bank)
+		if core.BiddingWindow and core.BiddingWindow:IsShown() then  -- runs below if award is through bidding window (reset bid UI and zerosum bank)
 			CommDKP:ResetBidToggle()	-- CDKP-006 (AD-5.3): resets Bidding.lua's own toggle; never rebinds OnClick
 
 			core.BidInProgress = false;
 			CommDKP:BroadcastStopBidTimer()
-			
-			local _, _, _, _, itemID = CommDKP:ParseItemLink(loot)	-- AD-13.4: string itemKey, cold-cache safe
-		
-			local search = CommDKP:GetTable(CommDKP_MinBids, true)[itemID]
-			local minBidAmount = CommDKP_round(CommDKP:GetMinBid(loot), core.DB.modes.rounding);
-			local lastBidAmount = CommDKP_round(core.BiddingWindow.cost:GetNumber(), core.DB.modes.rounding);
-
-			if mode == "Static Item Values" or mode == "Roll Based Bidding" or (mode == "Zero Sum" and core.DB.modes.ZeroSumBidType == "Static") then
-				if core.BiddingWindow.CustomMinBid:GetChecked() == false then
-					minBidAmount = CommDKP_round(minBidAmount, core.DB.modes.rounding);
-				else
-					if core.BiddingWindow.cost:GetNumber() ~= tonumber(minBidAmount) then
-						minBidAmount = CommDKP_round(core.BiddingWindow.cost:GetNumber(), core.DB.modes.rounding);
-					end
-				end
-			else
-				if core.BiddingWindow.CustomMinBid:GetChecked() == true then
-					minBidAmount = CommDKP_round(core.BiddingWindow.minBid:GetNumber(), core.DB.modes.rounding);
-				end
-			end
-
-			--set table here
-			local minBidEntry = {item=itemName, minbid=minBidAmount, link=itemLink, icon=itemIcon, lastbid=lastBidAmount, itemID=itemID};
-
-			if not search then
-				--not found
-				CommDKP:GetTable(CommDKP_MinBids, true)[itemID] = minBidEntry;
-				if mode == "Static Item Values" or mode == "Roll Based Bidding" or (mode == "Zero Sum" and core.DB.modes.ZeroSumBidType == "Static") then
-					core.BiddingWindow.CustomMinBid:SetShown(true);
-					core.BiddingWindow.CustomMinBid:SetChecked(core.DB.defaults.CustomMinBid);
-				end
-				CommDKP.Sync:SendData("CommDKPSetPrice", minBidEntry);
-			else
-				--found
-				if CommDKP:GetTable(CommDKP_MinBids, true)[itemID].minbid ~= minBidAmount then
-					if mode == "Static Item Values" or mode == "Roll Based Bidding" or (mode == "Zero Sum" and core.DB.modes.ZeroSumBidType == "Static") then
-						core.BiddingWindow.CustomMinBid:SetShown(true);
-						core.BiddingWindow.CustomMinBid:SetChecked(core.DB.defaults.CustomMinBid);
-					end
-				end
-
-				CommDKP:GetTable(CommDKP_MinBids, true)[itemID].minbid = minBidEntry.minbid;
-				CommDKP:GetTable(CommDKP_MinBids, true)[itemID].lastbid = minBidEntry.lastbid;
-				CommDKP:GetTable(CommDKP_MinBids, true)[itemID].link = minBidEntry.link;
-				CommDKP:GetTable(CommDKP_MinBids, true)[itemID].icon = minBidEntry.icon;
-				CommDKP:GetTable(CommDKP_MinBids, true)[itemID].item = minBidEntry.item;
-				CommDKP:GetTable(CommDKP_MinBids, true)[itemID].itemID = minBidEntry.itemID;
-
-				CommDKP.Sync:SendData("CommDKPSetPrice", CommDKP:GetTable(CommDKP_MinBids, true)[itemID]);
-			end
-			
-			CommDKP:RefreshPriceTable();	-- AD-25 (S5)
 
 			if mode == "Zero Sum" and not reassign then
 				core.DB.modes.ZeroSumBank.balance = core.DB.modes.ZeroSumBank.balance + -tonumber(cost)
@@ -533,9 +457,7 @@ function CommDKP:AwardConfirm(player, cost, boss, zone, loot, reassign)
 	core.AwardConfirm = core.AwardConfirm or AwardConfirm_Create()
 	core.AwardConfirm:SetShown(true)	-- AD-11.6 ruling 3: a second click re-fills the dropdowns and keeps the window open
 
-	if mode == "Static Item Values" or mode == "Roll Based Bidding" or (mode == "Zero Sum" and core.DB.modes.ZeroSumBidType == "Static") then
-		core.AwardConfirm.setPriceButton:SetShown(true);
-	end
+	core.AwardConfirm.setPriceButton:SetShown(false);
 
 	--core.AwardConfirm.player:SetText("|c"..class.hex..player.."|r")
 	core.AwardConfirm.lootIcon:SetTexture(itemIcon)

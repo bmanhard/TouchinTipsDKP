@@ -201,7 +201,7 @@ local function Notify(event)
 end
 
 function Toasts:Count()
-	return #self.tray
+	return 0
 end
 
 -- The click target over the Context Bar's dot. Built on first use; ContextBar.lua only draws the dot.
@@ -219,12 +219,11 @@ local function TrayButton(dot)
 end
 
 local function UpdateDot()
-	local waiting = Toasts:Count() > 0
 	local dot = PRM.ContextBar and PRM.ContextBar.TrayDot
 	if dot then
-		dot:SetShown(waiting)
+		dot:SetShown(false)
 		local b = TrayButton(dot)
-		if b then b:SetShown(waiting) end
+		if b then b:SetShown(false) end
 	end
 	if CommDKP.UpdateMinimapTray then CommDKP:UpdateMinimapTray() end
 end
@@ -335,12 +334,7 @@ end
 
 -- nil | { label, ctx, kind }
 function Toasts:HeldOffer()
-	local o = self.held
-	if not o then return nil end
-	if o.kind == "contested" then
-		return { kind = o.kind, label = L["TRAY_CONTEST_ROW"] or "Teams claim this raid" }
-	end
-	return { kind = o.kind, label = (TargetName(o.target)), ctx = Raid:TargetContext(o.target) }
+	return nil
 end
 
 ------------------------------------------------
@@ -371,21 +365,7 @@ end
 
 -- ok, why
 function Toasts:AcceptHeld()
-	local o = self.held
-	if not o then return false, "no_offer" end
-	if o.kind == "contested" then
-		if PRM:IsContextLocked() then return false, "locked" end
-		ClearHeld()
-		o.forced = true
-		Show(o)
-		return true
-	end
-	local ok, why = SwitchTo(o.target)
-	if ok then
-		Forget(o.key)
-		if self.current and self.current.key == o.key then self:Dismiss() end
-	end
-	return ok, why
+	return false, "no_offer"
 end
 
 -- Sends the join request. ok, why
@@ -404,8 +384,6 @@ end
 -- Closes the visible toast without answering it.
 function Toasts:Dismiss()
 	Hide()
-	Pump()
-	Arm()
 end
 
 local function Current(kind)
@@ -965,15 +943,7 @@ Render = function(o)
 end
 
 Show = function(o)
-	if o.kind == "join" and not (o.shown or o.forced) then
-		autoShown[o.teamId], lastAuto = true, GetTime()
-	end
-	o.shown = true
-	o.remaining, o.deadline = o.remaining or TIMEOUT, nil
-	Toasts.current = o
-	Render(o)
-	StartExpiry(o)
-	Arm()
+	return
 end
 
 ------------------------------------------------
@@ -987,34 +957,9 @@ local function Cooling()
 	return lastAuto ~= nil and GetTime() - lastAuto < COOLDOWN
 end
 
--- Shows the first waiting offer that may appear now (steps 6..9).
+-- Suppressed: community raid-join / switch / contested / invite popup toasts are disabled.
 Pump = function()
-	if Toasts.current or settling then return UpdateMore() end
-	if Restricted() then
-		settling = true
-		return
-	end
-	local i = 1
-	while Toasts.queue[i] do
-		local o = Toasts.queue[i]
-		if Satisfied(o) then
-			table.remove(Toasts.queue, i)
-		elseif SwitchLike(o) and IsHeld() and not o.forced then
-			table.remove(Toasts.queue, i)
-			SetHeld(o)
-		elseif o.kind == "join" and not (o.shown or o.forced) and Fatigued(o) then
-			table.remove(Toasts.queue, i)
-			ToTray(o)
-		elseif o.kind == "join" and (IsHeld() or (Cooling() and not (o.shown or o.forced))) then
-			i = i + 1
-		elseif o.kind == "notroster" and not o.forced and StripShows(o.teamId) then
-			WatchStrip()
-			i = i + 1                                                -- the window's strip is the surface
-		else
-			table.remove(Toasts.queue, i)
-			return Show(o)
-		end
-	end
+	return UpdateMore()
 end
 
 -- Steps 4: true if the request was made (or is already under way) without a toast.
@@ -1065,21 +1010,7 @@ end
 -- CDKP-066 (AD-71 §7.3): an officer's INVITE. No group, cooldown, snooze or auto-join step: it is asked for.
 -- The caller (PRM.Invite) has already applied the "never" list and its rate limits. o: { teamId, by, nm }
 function Toasts:OfferInvite(o)
-	if PRM.Store.readOnly or PRM.Store:IsTeamReadOnly(o.teamId) then return false end   -- AD-75 §4.2
-	local offer = { kind = "join", invite = true, forced = true, teamId = o.teamId, by = o.by, nm = o.nm }
-	if Satisfied(offer) then return false end
-	offer.key = KeyOf(offer)
-	if self.current and self.current.key == offer.key then
-		ReplaceCurrent(offer)
-		return true
-	end
-	Forget(offer.key)
-	table.insert(self.queue, 1, offer)
-	Pump()
-	TrimQueue()
-	UpdateMore()
-	Arm()
-	return true
+	return false
 end
 
 -- True after "Never" on this team's prompt, this session.
@@ -1090,80 +1021,27 @@ end
 -- offer: { kind = "join", teamId, by, nm, c, n } | { kind = "switch", target, by, c } | { kind = "contested", targets }
 --        | { kind = "notroster", teamId }
 function Toasts:Offer(o)
-	if PRM.Store.readOnly or not IsInGroup() then return false end
-	if (o.teamId and PRM.Store:IsTeamReadOnly(o.teamId))                  -- AD-75 §4.2: no offer for a read-only team
-		or (o.target and PRM.Store:IsTeamReadOnly(o.target)) then return false end
-	if Blocked(o) or Stayed(o) or Satisfied(o) then return false end
-	o.key = KeyOf(o)
-	if PendingInvite(o.key) then return true end                 -- the invite already asks
-	if o.kind == "join" then
-		if PRM.Join:RateLeft(o.teamId) > 0 then return false end   -- already asked
-		if AutoJoin(o) then
-			Forget(o.key)
-			return true
-		end
-	end
-
-	if self.current and self.current.key == o.key then           -- a newer offer replaces the older one in place
-		ReplaceCurrent(o)
-		return true
-	end
-	Forget(o.key)
-
-	if SwitchLike(o) and not Pref("switchToasts", true) then      -- tray only; the footer line still appears
-		ToTray(o)
-		if IsHeld() then SetHeld(o) end
-		return true
-	end
-	if o.kind == "join" and Fatigued(o) then
-		ToTray(o)
-		return true
-	end
-	self.queue[#self.queue + 1] = o
-	Pump()
-	TrimQueue()
-	UpdateMore()
-	Arm()
-	return true
+	return false
 end
 
 -- The raid's result changed: switch, picker and unforced Join offers that no longer describe it are dropped.
 -- A forced Join (chosen in the contested picker) and an officer's invite stay.
 function Toasts:Prune(res)
-	local contested = res.state == "contested" and KeyOf({ kind = "contested", targets = res.targets })
-	local function Stale(o)
-		if o.invite then return false end
-		if o.kind == "switch" then return not (res.state == "won" and res.target == o.target) end
-		if o.kind == "contested" then return o.key ~= contested end
-		if o.kind == "join" then return not o.forced and not (res.state == "won" and res.target == o.teamId) end
-		return false
-	end
-	Sweep(self.queue, Stale)
-	Untray(Stale)
-	if self.held and Stale(self.held) then ClearHeld() end
-	if self.current and Stale(self.current) then Hide() end
-	Pump()
-	Arm()
+	self.queue = {}
+	self.tray = {}
+	ClearHeld()
+	if self.current then Hide() end
 end
 
--- AD-42 §2.1: the group ended. Officer invites do not depend on the group and are kept.
+-- AD-42 §2.1: the group ended.
 function Toasts:Reset()
-	local current = self.current
-	if current and current.invite then
-		current.remaining, current.deadline = Remaining(current), nil
-	end
 	CloseReview()
 	Hide()
 	self.stay = {}
-	local function FromGroup(o) return not o.invite end
-	Sweep(self.queue, FromGroup)
-	Sweep(self.tray, FromGroup)
-	if current and current.invite then table.insert(self.queue, 1, current) end
+	self.queue = {}
+	self.tray = {}
 	ClearHeld()
 	TrayChanged()
-	Pump()
-	TrimQueue()
-	Arm()
 end
 
 ------------------------------------------------
@@ -1340,23 +1218,7 @@ local function SetUpTray(panel)
 end
 
 function Toasts:OpenTray(anchor)
-	if not anchor or self:Count() == 0 then return false end
-	W.CloseLists(1)
-	local panel = W.OpenList(anchor, TRAY_LEVEL)
-	if not panel then return false end
-	local first = self.popover ~= panel
-	if first then SetUpTray(panel) end
-	panel.anchor, panel.trayOffset = anchor, 0
-	panel:ClearAllPoints()
-	panel:SetPoint("TOPRIGHT", anchor, "BOTTOMRIGHT", 0, -2)
-	if not anchored[anchor] and anchor.HookScript then
-		anchored[anchor] = true
-		anchor:HookScript("OnHide", function(a)
-			if TrayOpen() and Toasts.popover.anchor == a then W.CloseLists(1) end
-		end)
-	end
-	if first then CommDKP.Theme:Register(panel, PaintTray) else PaintTray(panel) end
-	return true
+	return false
 end
 
 ToggleTray = function(anchor)

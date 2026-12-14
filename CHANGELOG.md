@@ -3,25 +3,30 @@
 All notable changes to TouchinTips DKP (forked from CommunityDKP Forever) are listed here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and version numbers follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [v1.0.0] - 2026-12-13
+## [v1.0.0] - 2026-12-14
 
-Initial guild fork of **CommunityDKP Forever v1.2.4** for **Touchin Tips** (`WoW: Forever`, Interface `16001`).
+Initial guild fork of **CommunityDKP Forever v1.2.4** for **Touchin Tips** (`WoW: Forever`, Interface `16001`) with locked Touchin Tips guild baselines and a read-only rules UI.
 
 ### Added
 
 - **MigrationGuard (`Modules/MigrationGuard.lua`):** Detects if `CommunityDKPForever` is still enabled on startup, safely halts duplicate loading (`AbortLoadForMigration`), disables `CommunityDKPForever`, and prompts the user to reload their UI.
-- **PlusOneRoll (`Modules/PlusOneRoll.lua`):** Self-contained non-DKP **2x Soft-Reserve + MS > OS (+1) + Tank/Healer Guardrail** roll manager (`/ttroll`, `/dkp roll`, or roster footer **`SR / MS>OS (+1)`** button), backed strictly by `TouchinTipsDKP_PlusOne` with zero pollution to `CommDKP_*` tables.
-  - Supports **2x Soft-Reserve (`2x SR`)** (2 items or `2x` on one item granting 2 `/roll 100` rolls keeping highest), `Award SR` (consumes 1 SR on win, `+1` untouched by default), uncontested SR callouts, and `!sr` / `!softres` whisper lookups.
+- **Locked Baseline Engine (`Core.lua`, `init.lua`, `Modules/comm.lua`, `Modules/GuildSync/Adapter.lua`):** Added `CommDKP.LOCKED_BASELINES` and idempotent `CommDKP:EnforceLockedBaselines()`, enforcing Touchin Tips' guild rules at login/reload, on `/dkp preset`, and after every incoming mode, bid-rule, price, or raid-timer sync from legacy clients (`Minimum Bid Values`, `First Bidder`, `/raid` only, `30s` bid timer, `15s` anti-snipe, `+10` Boss Kill DKP, `100%` Standby with `IncStandby`/`AutoIncStandby`, `20%` weekly decay, `35/25/20/15/10` slot minimums, `0` max bids, and wiping per-item `CommDKP_MinBids`/`CommDKP_MaxBids`).
+- **PlusOneRoll (`Modules/PlusOneRoll.lua`):** Self-contained non-DKP **2x Soft-Reserve + MS > OS (+1) + Tank/Healer Guardrail** roll manager (`/ttroll`, `/dkp roll`, minimap menu **`SR / MS>OS (+1)`**, or roster footer **`SR / MS>OS (+1)`** button), backed strictly by `TouchinTipsDKP_PlusOne` with zero pollution to `CommDKP_*` tables.
+  - Locked `PlusOne.EnsureDB()` and `PlusOne.SetSRUsesPlusOne()` to `20s` roll duration, `2x SR` max per player, and `srUsesPlusOne = false` (`MS +1`, `SR & OS +0`), displaying a read-only rule summary bar in the roll window.
+  - Supports **2x Soft-Reserve (`2x SR`)** (2 items or `2x` on one item granting 2 `/roll 100` rolls keeping highest), `Award SR` (consumes 1 SR on win, `+1` untouched), uncontested SR callouts, and `!sr` / `!softres` whisper lookups.
   - Built-in Soft-Reserve Manager window (`/ttroll sr`) with quick add (`Target` + Shift-click item link) and multi-format bulk importer (`softres.it` Gargul strings, CSV/TSV exports, and Discord lines).
   - Captures `/roll` (1–100, `SR` / `MS`) and `/roll 99` / `/roll 50` (`OS`) via `CHAT_MSG_SYSTEM`, rejects excess/duplicate rolls, ranks `SR > MS (+0 before +1) > OS`, and supports ML corpse auto-population + `GiveMasterLoot`.
-- **Cross-Addon Sync Compatibility (`Modules/comm.lua`):** Retains wire parity across all `CommDKP*` / `CDKPF-GSync` / `CDKPF-Loot` prefixes (`BuildNumber = 1020400`) and suppresses false out-of-date nags from upstream 1.x `CommunityDKPForever` builds so guildmates can transition seamlessly.
-- **Configurable Standby % (`Modules/AutoAward.lua`, `Modules/RaidTimer.lua`, `/dkp standbypct <1-100>`):** Supports partial standby awards (writes separate `(Standby)` history rows when `< 100%`).
-- **Officer Commands (`init.lua`):** Added `/dkp preset [raid]` (Open-Bid Raid Chat: `First Bidder`, `BroadcastBids/AnnounceBid/AnnounceBidName/DeclineLowerBids = true`, `/raid` only, `35/25/20/15/10` minimums, `+10` Boss Kill DKP only), `/dkp promote <Player Name> [pct]` (60% median floor rounded to nearest 5), `/dkp standbypct <1-100>`, and `/ttdkp` slash alias.
+- **Cross-Addon Sync Compatibility (`Modules/comm.lua`):** Retains wire parity across all 32 `CommDKP*` prefixes, `CDKPF-GSync`, `CDKPF-Loot`, and `CDKPF-PRM` (`BuildNumber = 1020400`) and suppresses false out-of-date nags from upstream 1.x `CommunityDKPForever` builds so guildmates can transition seamlessly.
+- **Officer Commands (`init.lua`):** Added `/dkp preset [raid]` (re-enforces and broadcasts locked baselines to legacy `CommunityDKPForever` clients), `/dkp promote <Player Name> [pct]` (60% median floor rounded to nearest 5), read-only `/dkp modes` / `/dkp lootmodes` / `/dkp standbypct` rule summaries, and `/ttdkp` slash alias.
 - **Packaging & SavedVariables Tooling:** Added `tools/translate-savedvariables.mjs` (1:1 migration from `CommunityDKPForever.lua` + optional `--fix-dec10-anomalies`), `tools/build-release.mjs`, `.pkgmeta`, and `.github/workflows/release.yml`.
 
 ### Changed
 
-- Simplified the addon specifically for Touchin Tips: stripped the 7 non-English locale files, locked DKP mode dropdown to **Minimum Bid Values** (Open Bid in Raid Chat), hid multi-team / Community Teams chrome (`ModeTabs`, `ContextBar`, `Manage Team` tab, team switcher dropdown, `Teams` card) so everyone stays on single Guild Team `"0"`, and baked Touchin Tips' Open-Bid Raid Chat settings into `InitializeCommDKPDB`.
+- **Read-Only Rules & UI Lockdown (`CommunityDKP.lua`, `ConfigMenuTabs.lua`, `Modules/Options.lua`, `Modules/DKPModes.lua`, `Modules/AdjustDKP.lua`, `Modules/Bidding.lua`, `Modules/Award.lua`, `Modules/UI/LootStrip.lua`, `Modules/UI/MinimapButton.lua`, `Modules/PRM/*`):**
+  - Replaced `Options` (`ConfigTab4`) shared rule editors and `SettingsStaging` footer with a read-only **Touchin Tips Locked Rules** card and a **Personal Display & Sync** card.
+  - Removed editable `Looting Modes` window (`ToggleDKPModesWindow` prints read-only rules), made `LootStrip` a non-clickable read-only badge, removed `modes`/`invites` from the minimap menu (added `SR / MS>OS (+1)`), hid `Pricing` (`SideTabs[7]`), `Manage Team` (`SideTabs[8]`), and `TeamViewChangerDropDown` (fixing footer button overlap), and suppressed Community Teams (PRM) join/switch/invite popups.
+  - Locked `AdjustDKP` (`ConfigTab2`) weekly decay to `20%` (hid `AddNegative`) and replaced the 5 Raid Timer rule controls with a read-only Main 20-Man guidance caption while keeping Initialize/Pause/End Raid functional.
+  - Locked `Bidding.lua` slot minimum (`minBid`) and `30s` bid timer (`bidTimer`) read-only, hid `CustomMinBid` / `maxBid` / `CustomMaxBid`, kept final `Item Cost` editable in Award, and disabled all per-item `CommDKP_MinBids` / `CommDKP_MaxBids` / `CommDKPSetPrice` writes.
 - Renamed addon package, `.toc`, `.xml`, and all 5 virtual XML templates to `TouchinTipsDKP*` to prevent frame/template collisions, while retaining `BuildNumber = 1020400` for seamless in-game sync with `CommunityDKPForever` v1.2.4 guildmates.
 - Updated `LICENSE` to preserve Pete Navarra's MIT copyright alongside Touchin Tips's fork notice.
 

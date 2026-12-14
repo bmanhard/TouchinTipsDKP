@@ -59,16 +59,13 @@ local function LootDropCount()
 end
 
 function CommDKP:BuildMinimapMenuModel()
-	local canModes = CommDKP:CanManage("settings.edit") == true
 	local nLoot = LootDropCount()
 	local m = {
 		{ id = "open" },
+		{ id = "srroll" },
 		{ id = "options" },
-		{ id = "modes", disabled = not canModes, tip = (not canModes) and Loc("LOOTRULES_OFFICERS_ONLY", "Officers manage looting rules") or nil },
 		{ id = "lootdrops", disabled = nLoot == 0, tip = (nLoot == 0) and Loc("MENU_LOOTDROPS_NONE", "No loot drops yet") or nil },
 	}
-	local n = Waiting()
-	if n > 0 then m[#m + 1] = { id = "invites", count = n } end
 	return m
 end
 
@@ -78,20 +75,20 @@ function CommDKP:RunMinimapMenuAction(id, anchor)
 		local ui = CommDKP:GetMainWindow()
 		if not ui then return CommDKP:ExplainWindowUnavailable() end
 		if ui:IsShown() then CommDKP:FocusWindow(CommDKP.UIConfig) else CommDKP:Toggle() end
+	elseif id == "srroll" then
+		if CommDKP.PlusOne and CommDKP.PlusOne.ToggleWindow then
+			CommDKP.PlusOne.ToggleWindow()
+		elseif CommDKP.Commands and CommDKP.Commands.roll then
+			CommDKP.Commands.roll()
+		end
 	elseif id == "options" then
 		CommDKP:OpenOptionsTab()
-	elseif id == "modes" then
-		if CommDKP:CanManage("settings.edit") ~= true then return end   -- defence in depth; the row is disabled anyway
-		CommDKP.LootStrip.OpenModes()
 	elseif id == "lootdrops" then
 		local LD = CommDKP.LootDrop
 		local W = LD and LD.Window
 		if not (W and W.OpenActive and W:OpenActive()) then          -- defence in depth: the row is disabled when empty
 			CommDKP:Print(Loc("LOOTDROPS_EMPTY", "No loot drops recorded yet."))
 		end
-	elseif id == "invites" then
-		local T =CommDKP.PRM and CommDKP.PRM.Toasts
-		if T and T.OpenTray then T:OpenTray(anchor) end
 	end
 end
 
@@ -106,16 +103,13 @@ local function MenuInit(dd, level)
 	for _, row in ipairs(CommDKP:BuildMinimapMenuModel()) do
 		if row.id == "open" then
 			add({ text = Loc("MENU_OPEN", "Open DKP Window"), func = act("open") })
+		elseif row.id == "srroll" then
+			add({ text = Loc("MENU_SRROLL", "SR / MS>OS (+1)"), func = act("srroll") })
 		elseif row.id == "options" then
 			add({ text = Loc("MENU_OPTIONS", "General Options"), func = act("options") })
-		elseif row.id == "modes" then
-			add({ text = Loc("DKPMODES", "Looting Modes"), disabled = row.disabled, tooltipTitle = row.tip,
-				tooltipOnButton = row.tip ~= nil, func = act("modes") })
 		elseif row.id == "lootdrops" then
 			add({ text = Loc("MENU_LOOTDROPS", "Loot Drops"), disabled = row.disabled, tooltipTitle = row.tip,
 				tooltipOnButton = row.tip ~= nil, func = act("lootdrops") })
-		elseif row.id == "invites" then
-			add({ text = Loc("MENU_INVITES", "Pending Invites (%d)"):format(row.count), colorCode = "|cffF0A23B", func = act("invites") })
 		end
 	end
 end

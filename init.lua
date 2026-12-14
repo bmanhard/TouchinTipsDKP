@@ -54,45 +54,9 @@ function CommDKP:ApplyRaidPreset()
 	if not (core.DB and core.DB.modes and core.DB.DKPBonus and core.DB.MinBidBySlot) then
 		return false, "Database not initialized."
 	end
-	local m = core.DB.modes
-	m.mode = "Minimum Bid Values"
-	m.costvalue = "Integer"
-	m.CostSelection = "First Bidder"
-	m.BroadcastBids = true
-	m.AnnounceBid = true
-	m.AnnounceBidName = true
-	m.DeclineLowerBids = true
-	m.AntiSnipe = 15
-	m.SubZeroBidding = false
-	m.AllowNegativeBidders = false
-	m.increment = 0
-	m.StandbyOptIn = false
-	m.OnlineOnly = true
-	m.AutoAward = true
-	m.channels = { raid = true, whisper = false, guild = false }
-
-	local b = core.DB.DKPBonus
-	b.OnTimeBonus = 0
-	b.BossKillBonus = 10
-	b.NewBossKillBonus = 10
-	b.IntervalBonus = 0
-	b.CompletionBonus = 0
-	b.GiveRaidStart = false
-	b.GiveRaidEnd = false
-	b.BidTimer = 30
-	b.UnexcusedAbsence = -20
-	b.DecayPercentage = 20
-	b.IncStandby = false
-	b.AutoIncStandby = false
-	b.StandbyPercentage = 100
-
-	local s = core.DB.MinBidBySlot
-	s.TwoHanded = 35
-	s.OneHanded = 25
-	s.Trinket = 25
-	for _, k in ipairs({ "Head", "Chest", "Legs" }) do s[k] = 20 end
-	for _, k in ipairs({ "Shoulders", "Hands", "Belt", "Boots", "Bracers", "Neck", "Cloak", "Ring", "OffHand", "Range" }) do s[k] = 15 end
-	s.Other = 10
+	if CommDKP.EnforceLockedBaselines then
+		CommDKP:EnforceLockedBaselines()
+	end
 
 	if CommDKP.Sync and CommDKP.Sync.SendData then
 		CommDKP.Sync:SendData("CommDKPDKPModes", { core.DB.modes, core.DB.DKPBonus, core.DB.raiders })
@@ -309,15 +273,7 @@ CommDKP.Commands = {
 	  -- AD-12.3: cold-cache safe; MinBids is keyed by the STRING item ID.
 	  local itemName, itemLink, _, _, itemKey = CommDKP:ParseItemLink(item)
 	  if not itemKey then CommDKP:Print(L["AWARDWARNING"]) return end
-	  local cost = 0;
-
-	  local search = CommDKP:GetTable(CommDKP_MinBids, true)[itemKey];
-
-	  if not search then
-		cost = CommDKP:GetMinBid(item)
-	  else
-		cost = search.minbid;
-	  end
+	  local cost = CommDKP:GetMinBid(item) or 0;
 
 	  CommDKP:AwardConfirm(nil, cost, CommDKP:GetLootSourceName() or core.DB.bossargs.LastKilledBoss, core.DB.bossargs.CurrentRaidZone, item)	-- AD-51 D-51.6
     else
@@ -341,16 +297,16 @@ CommDKP.Commands = {
     CommDKP:ToggleExportWindow()
   end,
   ["modes"] = function()
-    if core.Initialized then
-      CommDKP:CheckOfficer()
-      if core.IsOfficer then
-        CommDKP:ToggleDKPModesWindow()
-      else
-        CommDKP:Print(L["NOPERMISSION"])
-      end
-    else
+    if not (core.Initialized and core.DB and core.DB.modes and core.DB.DKPBonus) then
       CommDKP:Print("TouchinTips DKP has not completed initialization.")
+      return
     end
+    if CommDKP.EnforceLockedBaselines then CommDKP:EnforceLockedBaselines() end
+    CommDKP:Print("Touchin Tips DKP Baselines (Locked / Read-Only):")
+    CommDKP:Print("  Mode: Minimum Bid Values | Integer | First Bidder | Raid Chat | 30s Timer | 15s Anti-Snipe")
+    CommDKP:Print("  Bonuses: Boss +10, First Kill +10, Decay 20%, Absence -20, Standby 100% (Auto-Inc ON)")
+    CommDKP:Print("  Min Bids: 2H 35 | 1H/Trinket 25 | Head/Chest/Legs 20 | Armor/Jewel/OH/Range 15 | Other 10 (Max 0)")
+    CommDKP:Print("  PlusOne (/ttroll): 20s Roll | 2x SR Max | MS +1 (SR & OS +0)")
   end,
   -- CDKP-042 (AD-47): /dkp lootmodes is the primary name; /dkp modes stays as a hidden alias.
   ["lootmodes"] = function(...) return CommDKP.Commands.modes(...) end,
@@ -390,32 +346,14 @@ CommDKP.Commands = {
   ["lootdrops"] = function(...) return CommDKP.Commands.loot(...) end,
   -- CDKP-022 (AD-30.1.7): session-only comm trace. Not listed in /dkp help.
   ["trace"] = function() CommDKP:ToggleCommTrace() end,
-  ["standbypct"] = function(pctArg)
+  ["standbypct"] = function()
     if not (core.DB and core.DB.DKPBonus) then
       CommDKP:Print("TouchinTips DKP has not completed initialization.")
       return
     end
-    CommDKP:CheckOfficer()
-    if not core.IsOfficer then
-      CommDKP:Print(L["NOPERMISSION"])
-      return
-    end
-    if pctArg == nil then
-      local cur = tonumber(core.DB.DKPBonus.StandbyPercentage) or 100
-      CommDKP:Print("Standby DKP Percentage is currently "..cur.."%. Usage: /dkp standbypct <1-100>")
-      return
-    end
-    local pct = tonumber(pctArg)
-    if not pct or pct < 1 or pct > 100 then
-      CommDKP:Print("Invalid standby percentage. Enter a number from 1 to 100.")
-      return
-    end
-    pct = math.floor(pct + 0.5)
-    core.DB.DKPBonus.StandbyPercentage = pct
-    if CommDKP.Sync and CommDKP.Sync.SendData then
-      CommDKP.Sync:SendData("CommDKPDKPModes", { core.DB.modes, core.DB.DKPBonus, core.DB.raiders })
-    end
-    CommDKP:Print("Standby DKP Percentage set to "..pct.."% and broadcast to guild.")
+    if CommDKP.EnforceLockedBaselines then CommDKP:EnforceLockedBaselines() end
+    CommDKP:Print("Standby DKP Percentage is locked at 100% (IncStandby ON, AutoIncStandby ON).")
+    CommDKP:Print("Mode: Minimum Bid Values | Boss +10 | Decay 20% | Bid Timer 30s | Min Bids: 35/25/20/15/10")
   end,
   ["preset"] = function(name)
     if not (core.DB and core.DB.modes) then
@@ -479,10 +417,10 @@ CommDKP.Commands = {
     CommDKP:Print("|cff00cc66/dkp bid|r - "..L["OPENBIDWINDOWHELP"]);
     CommDKP:Print("|cff00cc66/dkp bid [itemlink]|r - "..L["OPENAUCWINHELP"]);
     CommDKP:Print("|cff00cc66/dkp award [item link]|r - "..L["DKPAWARDHELP"]);
-    CommDKP:Print("|cff00cc66/dkp lootmodes|r - "..L["DKPMODESHELP"]);
+    CommDKP:Print("|cff00cc66/dkp lootmodes|r - Print locked Touchin Tips DKP baselines");
     CommDKP:Print("|cff00cc66/dkp loot|r - "..L["LOOTDROPSHELP"]);
     CommDKP:Print("|cff00cc66/dkp export|r - "..L["DKPEXPORTHELP"]);
-    CommDKP:Print("|cff00cc66/dkp standbypct <1-100>|r - Set standby DKP award percentage");
+    CommDKP:Print("|cff00cc66/dkp standbypct|r - Print locked Standby DKP percentage (100%)");
     CommDKP:Print("|cff00cc66/dkp preset [raid]|r - Apply Touchin Tips Open-Bid Raid Chat preset");
     CommDKP:Print("|cff00cc66/dkp promote <Player> [pct] [force]|r - Apply Team 0 promotion floor");
     CommDKP:Print("|cff00cc66/ttroll|r - Open MS>OS (+1) roll manager");
@@ -1219,6 +1157,7 @@ function CommDKP:OnInitialize(event, name)		-- This is the FIRST function to run
 		if not CommDKP:VerifyDBSchema(CommDKP_Standby) then CommDKP_Standby = CommDKP:UpgradeDBSchema(CommDKP_Standby, CommDKP_Standby, true, "CommDKP_Standby") end;
 		if not CommDKP:VerifyDBSchema(CommDKP_Archive) then CommDKP_Archive = CommDKP:UpgradeDBSchema(CommDKP_Archive, CommDKP_Archive, true, "CommDKP_Archive") end;
 		if not CommDKP:VerifyDBSchema(CommDKP_Profiles) then CommDKP_Profiles = CommDKP:UpgradeDBSchema(CommDKP_Profiles, CommDKP_Profiles, true, "CommDKP_Profiles") end;
+		if CommDKP.EnforceLockedBaselines then CommDKP:EnforceLockedBaselines() end;
 
 
 		------------------------------------
@@ -1388,7 +1327,7 @@ function CommDKP:InitializeCommDKPDB(dbTable)
 	
 	if not dbTable.DKPBonus or not dbTable.DKPBonus.OnTimeBonus then
 		dbTable.DKPBonus = {
-			OnTimeBonus = 0, BossKillBonus = 10, CompletionBonus = 0, IntervalBonus = 0, NewBossKillBonus = 10, UnexcusedAbsence = -20, BidTimer = 30, DecayPercentage = 20, GiveRaidStart = false, GiveRaidEnd = false, IncStandby = false, AutoIncStandby = false, StandbyPercentage = 100,
+			OnTimeBonus = 0, BossKillBonus = 10, CompletionBonus = 0, IntervalBonus = 0, NewBossKillBonus = 10, UnexcusedAbsence = -20, BidTimer = 30, DecayPercentage = 20, GiveRaidStart = false, GiveRaidEnd = false, IncStandby = true, AutoIncStandby = true, StandbyPercentage = 100,
 		}
 	end
 	if dbTable.DKPBonus.StandbyPercentage == nil then dbTable.DKPBonus.StandbyPercentage = 100 end
@@ -1460,13 +1399,13 @@ function CommDKP:InitializeCommDKPDB(dbTable)
 	CommDKP:RepairBossContext(dbTable.bossargs, dbTable.CustomEncounters)	-- AD-18.4 (CDKP-011): retired/stale zone -> launch default (idempotent)
 	if not dbTable.defaults.HideChangeLogs then dbTable.defaults.HideChangeLogs = 0 end
 	local hcl = tonumber(dbTable.defaults.HideChangeLogs); if not hcl or hcl > core.BuildNumber then dbTable.defaults.HideChangeLogs = 0 end	-- AD-19: 30209-era stamp -> show the 1.0.0 Change Log
-	if not dbTable.modes.AntiSnipe then dbTable.modes.AntiSnipe = 0 end
+	if not dbTable.modes.AntiSnipe then dbTable.modes.AntiSnipe = 15 end
 	if not dbTable.defaults.CurrentGuild then dbTable.defaults.CurrentGuild = {} end
 	if not dbTable.defaults.CurrentTeam then dbTable.defaults.CurrentTeam = "0" end;
 	if not dbTable.teams then dbTable.teams = {} end;
 	if not dbTable.modes.AnnounceRaidWarning then dbTable.modes.AnnounceRaidWarning = false end;
-	if dbTable.defaults.CustomMaxBid == nil then dbTable.defaults.CustomMaxBid = true end;
-	if dbTable.defaults.CustomMinBid == nil then dbTable.defaults.CustomMinBid = true end;
+	if dbTable.defaults.CustomMaxBid == nil then dbTable.defaults.CustomMaxBid = false end;
+	if dbTable.defaults.CustomMinBid == nil then dbTable.defaults.CustomMinBid = false end;
 
 	if dbTable.defaults.installed then
 		dbTable.defaults.installed = nil;

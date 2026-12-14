@@ -432,9 +432,9 @@ function CommDKP:SetModeChrome(isPRM, opts)
 	f.Body:ClearAllPoints()
 	f.Body:SetPoint("TOPLEFT", f, "TOPLEFT", 0, -dy)
 	f.Body:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", 0, 0)
-	-- O-30.1: footer team selector is Guild only
-	if f.TeamViewChangerDropDown then f.TeamViewChangerDropDown:SetShown(not isPRM) end
-	if f.TeamViewChangerLabel then f.TeamViewChangerLabel:SetShown(not isPRM) end
+	-- Single guild pool: keep legacy team selector permanently hidden so PlusOneBtn stays unobstructed
+	if f.TeamViewChangerDropDown then f.TeamViewChangerDropDown:Hide() end
+	if f.TeamViewChangerLabel then f.TeamViewChangerLabel:Hide() end
 	-- O-30.2 / BR-34.4: empty state hides the roster, workspace and rail
 	if f.RosterCard then f.RosterCard:SetShown(not empty) end
 	if f.TabMenu then f.TabMenu:SetShown(core.ShowState and not empty) end
@@ -504,8 +504,8 @@ function CommDKP:UpdateGuildUIState(force)
 	local f = CommDKP.UIConfig
 	if not f or not f.SideTabs then return end             -- UI not built yet; CreateMenu calls us at the end
 	-- 1) officer tabs: shown ONLY when resolved true (nil -> hidden; fixes the tri-state leak)
-	local t2, t3, t8 = f.SideTabs[2], f.SideTabs[3], f.SideTabs[8]
-	for _, i in ipairs({ 1, 4, 5, 6, 7 }) do               -- AD-40 §2.3: always visible; re-shown after the empty state
+	local t2, t3, t7, t8 = f.SideTabs[2], f.SideTabs[3], f.SideTabs[7], f.SideTabs[8]
+	for _, i in ipairs({ 1, 4, 5, 6 }) do                  -- Always visible tabs: Filters, Options, Loot History, DKP History
 		if f.SideTabs[i] then f.SideTabs[i]:SetShown(true) end
 	end
 	-- AD-40 §3.7 / §9A C6: end/cancel reachable during the 2 s loss confirmation and the /gquit wait
@@ -513,25 +513,22 @@ function CommDKP:UpdateGuildUIState(force)
 	local confirming = GS ~= nil and not inGuild and GS.last == "guilded" and GS.officerAtEvent == true
 		and CommDKP.PRM.uiMode == "GM"
 	local keep = confirming or (core.GuildLossPending == true and core.GuildLossWasOfficer == true)
-	-- AD-44 §2.2: in Community Teams every member of the active team, archived included, has the Manage Team tab (8),
-	-- so the team page stays reachable on an archived team (its ArchiveBanner is laid out by ContextBar.lua). The
-	-- Roster tab (3) there needs roster.edit.
 	local prmMember = (CommDKP.PRM and CommDKP.PRM.uiMode == "PRM" and not f.cdkpEmpty) and true or false
 	local mayRoster = prmMember and CommDKP:CanManage("roster.edit") == true   -- false when archived (Roles.lua)
-	if t2 then t2:SetShown(officer or keep) end                                -- ML yes, Raider / archive no
-	if t3 then t3:SetShown(prmMember and mayRoster or (not prmMember and (officer or keep))) end
-	if t8 then t8:Hide() end                                      -- Single guild DKP pool: Manage Team hidden
+	if t2 then t2:SetShown(officer or keep) end                                -- Adjust DKP: officers only
+	if t3 then t3:SetShown(prmMember and mayRoster or (not prmMember and (officer or keep))) end   -- Manage Roster: officers only
+	if t7 then t7:Hide() end                               -- Locked Touchin Tips slot minimums: Pricing tab hidden
+	if t8 then t8:Hide() end                               -- Single guild DKP pool: Manage Team hidden
 	if f.cdkpEmpty then                                    -- AD-40 R40-1: Community Teams with no team has no rail
 		for _, tab in ipairs(f.SideTabs) do tab:Hide() end
 	end
 	CommDKP:StackSideTabs(f, f.SideTabs, CommDKP:SideTabTop(f))   -- UX §11.1.4: close/open the gap both ways
-	-- 2) AD-44 §2.3: active tab became hidden -> Manage Team (from the Roster tab, in a team) or Filters,
-	-- without changing expanded/collapsed state
+	-- 2) active tab became hidden -> fall back to Filters (1) without changing expanded/collapsed state
 	local a = f.activeTab
 	local hidden = a and f.SideTabs[a] and not f.SideTabs[a]:IsShown() and not f.cdkpEmpty
 	if hidden then
 		local wasExpanded = core.ShowState
-		CommDKP:SelectSideTab((a == 3 and prmMember) and 8 or 1, true)
+		CommDKP:SelectSideTab(1, true)
 		if not wasExpanded then CommDKP:SetWorkspaceShown(false) end
 	end
 	-- 3) Roster header notice (BR-13.2.1-13.2.3); NOTINGUILDNOTICE, never NOTINGUILD (bucket sentinel, AD-20.1.3 #5)
@@ -907,16 +904,7 @@ function CommDKP:CreateMenu()
 	---------------------------------------
 	-- UX §11.1.3: /dkp always opens expanded on Tab 1 (Filters)
 	---------------------------------------
-	f:HookScript("OnShow", function() if not f.cdkpReshow then CommDKP:SelectSideTab(1, true) end end)   -- AD-47 §3.8: a cancelled leave does not jump tabs
-	-- AD-47 §3.8: main-window close (X, /dkp, Escape) guards pending DKP Options edits
-	f:HookScript("OnHide", function(self)
-		if self:IsShown() then return end   -- parent-only hide
-		if self.cdkpLeaveOK then self.cdkpLeaveOK = nil; return end
-		local S = CommDKP.SettingsStaging
-		if S and not S:GuardLeave({ "dkp" }, function() self.cdkpLeaveOK = true; self:Hide() end) then
-			self.cdkpReshow = true; self:Show(); self.cdkpReshow = nil
-		end
-	end)
+	f:HookScript("OnShow", function() CommDKP:SelectSideTab(1, true) end)
 	---------------------------------------
 	-- CHANGE LOG WINDOW
 	---------------------------------------

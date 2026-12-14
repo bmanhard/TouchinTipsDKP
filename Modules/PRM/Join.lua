@@ -125,45 +125,12 @@ end
 ------------------------------------------------
 -- Seconds until another request for teamId may be sent (0: now).
 function Join:RateLeft(teamId)
-	local p = Pending(teamId)
-	if not (p and type(p.sentAt) == "number") then return 0 end
-	local left = p.sentAt + RATE_SECONDS - GetServerTime()
-	return (left > 0 and left <= RATE_SECONDS) and left or 0
+	return 0
 end
 
--- ok, why: "sent"|"rate"|"cap"|"already"|"bare_ungrouped"|"not_ready"|"readonly"|"team_readonly"|"invalid_id"|"not_full_name"|
--- <Wire reason>. When sent, a third value says where: "whisper"|"group".
+-- Suppressed in Touchin Tips single-guild-pool build (signature preserved as safe no-op).
 function Join:Request(teamId, contact)
-	local Store = PRM.Store
-	if Store.readOnly then return false, "readonly" end
-	if not Store:GetMyCharKey() then return false, "not_ready" end
-	if not Store.IsValidTeamId(teamId) then return false, "invalid_id" end
-	if Store:IsTeamReadOnly(teamId) then return false, "team_readonly" end   -- AD-75 §4.2
-	if contact ~= nil then
-		contact = Store.CanonicalName(contact)
-		if not (contact and Store.IsFullName(contact)) then return false, "not_full_name" end
-	end
-	if IsActiveMember(teamId) then return false, "already" end
-	if PRM.Dialogs.Counts().member >= MEMBER_CAP then return false, "cap" end
-	if self:RateLeft(teamId) > 0 then return false, "rate" end
-
-	local grouped = IsInGroup() and (contact == nil or CommDKP:IsPlayerInGroup(contact) == true)
-	if not (grouped or contact) then return false, "bare_ungrouped" end
-
-	local before = Pending(teamId)
-	SetPending(teamId, { contact = contact, ts = before and Fresh(before) and before.ts or GetServerTime(),
-		sentAt = GetServerTime() })                            -- stored first: the answer may be immediate
-	local ok, why
-	if grouped then
-		ok, why = PRM.Wire:Send(teamId, "JOINREQ", RequestData())
-	else
-		ok, why = PRM.Wire:Send(teamId, "JOINREQ", RequestData(), "WHISPER", contact)
-	end
-	if not ok then
-		SetPending(teamId, before)
-		return false, why
-	end
-	return true, "sent", grouped and "group" or "whisper"
+	return false, "disabled"
 end
 
 -- AC-35.4: the offered team, or nil + why. Reads only: the chain is replayed on a record that is never stored.
@@ -270,37 +237,13 @@ local function Accepted(teamId, p, from, d)
 	end
 end
 
--- The answer to my request, for a team I am not (yet) an active member of.
+-- Suppressed in Touchin Tips single-guild-pool build (safe no-op).
 PRM.Shell.PREMEMBER.JOINOK = function(env, from, dist)
-	if dist ~= "WHISPER" or PRM.Store.readOnly then return end
-	local p = Pending(env.t)
-	if not (p and Fresh(p)) then return end
-	local ok = env.d.ok
-	if IsSecret(ok) then return end
-	if ok == false then
-		Declined(env.t, p, from)
-	elseif ok == true then
-		Accepted(env.t, p, from, env.d)
-	end
+	return
 end
 
--- AD-41 §5.3.4: expire old requests, and resend those with a contact once per login. Bare codes are not retried.
 function Join:OnLogin()
-	if PRM.Store.readOnly then return end
-	local _, entry = MyEntry()
-	if not (entry and type(entry.pending) == "table") then return end
-	local ids = {}
-	for teamId in pairs(entry.pending) do ids[#ids + 1] = teamId end
-	table.sort(ids)
-	for _, teamId in ipairs(ids) do
-		local p = Pending(teamId)
-		if not (p and Fresh(p)) or IsActiveMember(teamId) then
-			SetPending(teamId, nil)
-		elseif p.contact and not retried[teamId] and self:RateLeft(teamId) == 0 then
-			retried[teamId] = true
-			if PRM.Wire:Send(teamId, "JOINREQ", RequestData(), "WHISPER", p.contact) then p.sentAt = GetServerTime() end
-		end
-	end
+	return
 end
 
 ------------------------------------------------
@@ -330,12 +273,7 @@ local function RemoveRow(teamId, name)
 end
 
 function Join:Queue(teamId)
-	local out = {}
-	if not MayAnswer(teamId) then return out end
-	for i, row in ipairs(self._queue[teamId] or {}) do
-		out[i] = { name = row.name, cl = row.cl, at = row.at }
-	end
-	return out
+	return {}
 end
 
 local function SendAccept(teamId, team, target, auto)
@@ -347,72 +285,15 @@ local function SendAccept(teamId, team, target, auto)
 end
 
 PRM.Shell.HANDLERS.JOINREQ = function(team, env, from)
-	local teamId = env.t
-	if not MayAnswer(teamId) then return false end
-	local fc = env.d.fc
-	if IsInt(fc) and fc >= 1 then PRM.Frames:NoteCap(from, fc) end
-	local now, key = GetTime(), teamId .. "\0" .. from
-	if heard[key] and now - heard[key] < RATE_SECONDS then return false end
-	heard[key] = now
-	if PRM.Ops:IsPending(teamId) then PRM.Ops:MaterializeNow(teamId) end
-	if OnRoster(team, from) then
-		RemoveRow(teamId, from)
-		if PRM.Roster then PRM.Roster:FlipToAddon(teamId, from, ClassHint(env.d.cl)) end   -- AD-43 §3.3
-		if not SendAccept(teamId, team, from, true) then return false end
-		PRM.SyncEngine:Push(teamId, from)
-		return true
-	end
-	if RowOf(teamId, from) then return true end
-	local list = Join._queue[teamId] or {}
-	Join._queue[teamId] = list
-	if #list >= QUEUE_CAP then
-		PRM:Trace("join: request queue full, request dropped")
-		return false
-	end
-	list[#list + 1] = { name = from, cl = ClassHint(env.d.cl), at = now }
-	Notify("queue", teamId, {})
-	return true
+	return false
 end
 
--- ok, why: "approved" | "not_officer" | "no_request" | <Ops or Wire reason>
 function Join:Approve(teamId, requester)
-	local team, ctx = MayAnswer(teamId)
-	if not team then return false, "not_officer" end
-	local name = PRM.Store.CanonicalName(requester)
-	local _, row = RowOf(teamId, name)
-	if not row then return false, "no_request" end
-	local key = teamId .. "\0" .. name
-	approving[key] = true                                      -- a rebuild during this answer must not answer again
-	local ok, why = PRM:WithContext(ctx, function()
-		if not OnRoster(team, name) then
-			local op, refused, ops = PRM.Ops:Append(teamId, "ROSTER_ADD",
-				{ rows = { { player = name, class = row.cl or "NONE", src = "addon", jn = 0 } } })   -- AD-71: not proof yet
-			if not op then return false, refused end
-			for _, each in ipairs(ops or {}) do PRM.Wire:Send(teamId, "OP", each) end
-		elseif PRM.Roster then
-			PRM.Roster:FlipToAddon(teamId, name, row.cl)
-		end
-		local sent, reason = SendAccept(teamId, team, name, false)
-		if not sent then return false, reason end
-		PRM.SyncEngine:Push(teamId, name)
-		return true, "approved"
-	end)
-	approving[key] = nil
-	if not ok then return false, why end
-	RemoveRow(teamId, name)
-	CommDKP:Print(string.format(L["CTEAM_REQ_ADDED"] or "%s added to %s.", W.SafeText(name), TeamName(team)))
-	return true, "approved"
+	return false, "disabled"
 end
 
--- ok, why: "declined" | "not_officer" | "no_request" | <Wire reason>
 function Join:Decline(teamId, requester)
-	if not MayAnswer(teamId) then return false, "not_officer" end
-	local name = PRM.Store.CanonicalName(requester)
-	if not RowOf(teamId, name) then return false, "no_request" end
-	local sent, why = PRM.Wire:Send(teamId, "JOINOK", { ok = false, reason = "declined" }, "WHISPER", name)
-	if not sent then return false, why end
-	RemoveRow(teamId, name)
-	return true, "declined"
+	return false, "disabled"
 end
 
 -- The same automatic accept a JOINREQ from a player on the roster gets.

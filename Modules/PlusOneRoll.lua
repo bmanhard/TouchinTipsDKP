@@ -96,9 +96,9 @@ function PlusOne.EnsureDB()
 	if type(db.history) ~= "table" then db.history = {} end
 	if type(db.softRes) ~= "table" then db.softRes = {} end
 	if type(db.config) ~= "table" then db.config = {} end
-	if db.config.duration == nil then db.config.duration = PlusOne.DEFAULT_DURATION end
-	if db.config.srUsesPlusOne == nil then db.config.srUsesPlusOne = false end
-	if db.config.maxSRPerPlayer == nil then db.config.maxSRPerPlayer = 2 end
+	db.config.duration = PlusOne.DEFAULT_DURATION
+	db.config.srUsesPlusOne = false
+	db.config.maxSRPerPlayer = 2
 	return db
 end
 
@@ -692,12 +692,12 @@ function PlusOne.ResetSession(clearSR)
 	return true
 end
 
-function PlusOne.SetSRUsesPlusOne(enabled)
+function PlusOne.SetSRUsesPlusOne(_)
 	local db = PlusOne.EnsureDB()
-	db.config.srUsesPlusOne = enabled and true or false
+	db.config.srUsesPlusOne = false
 	tsort(state.rollers, PlusOne.CompareRollers)
 	if RefreshWindow then RefreshWindow() end
-	return db.config.srUsesPlusOne
+	return false
 end
 
 -------------------------------------
@@ -964,7 +964,6 @@ function PlusOne.StartRoll(itemInput, durationSec, opts)
 
 	local dur = tonumber(durationSec) or tonumber(db.config.duration) or PlusOne.DEFAULT_DURATION
 	dur = max(5, min(120, floor(dur)))
-	db.config.duration = dur
 
 	state.rollers = {}
 	state.seen = {}
@@ -1834,46 +1833,25 @@ local function CreatePlusOneWindow()
 		f.LootBtns[i] = lb
 	end
 
-	-- Card 2: Roll Session Controls
-	local ctrlCard = W.CreateCard(content, "Roll Session", CARD_W, 84)
+	-- Card 2: Roll Session Controls (locked 20s / 2x SR / MS +1)
+	local ctrlCard = W.CreateCard(content, "Roll Session", CARD_W, 98)
 	ctrlCard:SetPoint("TOPLEFT", itemCard, "BOTTOMLEFT", 0, -8)
 	local cb = ctrlCard.Body
-
-	local durEdit = _G.CreateFrame("EditBox", nil, cb, "BackdropTemplate")
-	durEdit:SetPoint("TOPLEFT", cb, "TOPLEFT", 8, -8)
-	durEdit:SetSize(36, W.H)
-	durEdit:SetNumeric(true)
-	durEdit:SetMaxLetters(3)
-	durEdit:SetAutoFocus(false)
-	durEdit:SetText(tostring(db.config.duration or PlusOne.DEFAULT_DURATION))
-	durEdit:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
-	durEdit:SetScript("OnEnterPressed", function(self)
-		local d = PlusOne.EnsureDB()
-		d.config.duration = max(5, min(120, floor(self:GetNumber() or PlusOne.DEFAULT_DURATION)))
-		self:ClearFocus()
-		RefreshWindow()
-	end)
-	W.StyleEditBox(durEdit, { numeric = true })
-	f.DurationEdit = durEdit
-
-	local secLbl = W.CreateText(cb, "caption", "s", "LEFT", "textMuted")
-	secLbl:SetPoint("LEFT", durEdit, "RIGHT", 3, 0)
 
 	local startBtn = W.CreateButton(cb, "Start Roll (20s)", function()
 		if state.active then
 			PlusOne.StopRoll()
 		else
 			local d = PlusOne.EnsureDB()
-			local dur = durEdit:GetNumber()
-			if not dur or dur <= 0 then dur = d.config.duration or PlusOne.DEFAULT_DURATION end
+			local dur = tonumber(d.config.duration) or PlusOne.DEFAULT_DURATION
 			local text = itemEdit:GetText()
 			if text and Trim(text) ~= "" and text ~= state.itemLink then
 				PlusOne.SetActiveItem(text)
 			end
 			PlusOne.StartRoll(state.itemLink or text, dur)
 		end
-	end, { tone = "primary", width = 128 })
-	startBtn:SetPoint("LEFT", secLbl, "RIGHT", 8, 0)
+	end, { tone = "primary", width = 136 })
+	startBtn:SetPoint("TOPLEFT", cb, "TOPLEFT", 8, -6)
 	f.StartBtn = startBtn
 
 	local bar = W.CreateProgressBar(cb, 212, W.H)
@@ -1881,15 +1859,15 @@ local function CreatePlusOneWindow()
 	bar.Holder:SetPoint("RIGHT", cb, "RIGHT", -8, 0)
 	f.TimerBar = bar
 
-	local srCheck = W.CreateCheckbox(cb, nil, "SR uses +1", function(self)
-		PlusOne.SetSRUsesPlusOne(self:GetChecked())
-	end)
-	srCheck:SetPoint("TOPLEFT", cb, "TOPLEFT", 8, -36)
-	f.SRCheck = srCheck
+	local ruleText = W.CreateText(cb, "caption", "Locked: 20s Roll · 2x SR Max · MS +1 (SR & OS +0)", "LEFT", "gold")
+	ruleText:SetPoint("TOPLEFT", cb, "TOPLEFT", 8, -34)
+	ruleText:SetPoint("TOPRIGHT", cb, "TOPRIGHT", -8, -34)
+	if ruleText.SetWordWrap then ruleText:SetWordWrap(false) end
+	f.RuleText = ruleText
 
 	local statusText = W.CreateText(cb, "caption", "Ready · MS: /roll 100 | OS: /roll 99", "LEFT", "textMuted")
-	statusText:SetPoint("LEFT", srCheck.Text, "RIGHT", 10, 0)
-	statusText:SetPoint("RIGHT", cb, "RIGHT", -8, 0)
+	statusText:SetPoint("TOPLEFT", cb, "TOPLEFT", 8, -51)
+	statusText:SetPoint("TOPRIGHT", cb, "TOPRIGHT", -8, -51)
 	if statusText.SetWordWrap then statusText:SetWordWrap(false) end
 	f.StatusText = statusText
 
@@ -1904,7 +1882,7 @@ local function CreatePlusOneWindow()
 	end)
 
 	-- Card 3: Live Rollers & Award Footer
-	local rollersCard = W.CreateCard(content, "Rollers (SR > MS +0 > MS +1 > OS)", CARD_W, 298, { footer = 64 })
+	local rollersCard = W.CreateCard(content, "Rollers (SR > MS +0 > MS +1 > OS)", CARD_W, 284, { footer = 64 })
 	rollersCard:SetPoint("TOPLEFT", ctrlCard, "BOTTOMLEFT", 0, -8)
 	local rb, rf = rollersCard.Body, rollersCard.Footer
 

@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
  * Comprehensive verification suite for TouchinTipsDKP (c:\AI\TouchinTipsDKP).
- * Checks all 9 release, integrity, lexical/XML, website parser, PlusOneRoll (2x SR + MS>OS+1) / Promote,
- * CurseForge ZIP, git cleanliness, and CommunityDKPForever cross-sync invariants.
+ * Checks all 10 release, integrity, lexical/XML, website parser, PlusOneRoll (2x SR + MS>OS+1) / Promote,
+ * CurseForge ZIP, git cleanliness, CommunityDKPForever cross-sync, and locked baseline/UI invariants.
  *
  * Zero external dependencies. Read-only against c:\AI\TouchinTips (invokes tsx inline
  * without writing any files inside c:\AI\TouchinTips).
@@ -1168,18 +1168,19 @@ runCheck("6. Unit tests: PlusOneRoll ordering/awards & /dkp promote 60% median f
   assert.ok(coreSrc.includes('core.SemVer = "v1.0.0"'), "Core.lua must set SemVer = v1.0.0");
 
   assert.ok(
-    initSrc.includes('m.CostSelection = "First Bidder"') &&
-      initSrc.includes("m.BroadcastBids = true") &&
-      initSrc.includes("m.AnnounceBid = true") &&
-      initSrc.includes("m.AnnounceBidName = true") &&
-      initSrc.includes("m.DeclineLowerBids = true") &&
-      initSrc.includes("s.TwoHanded = 35") &&
-      initSrc.includes("s.OneHanded = 25") &&
-      initSrc.includes("b.BossKillBonus = 10") &&
-      initSrc.includes("b.IntervalBonus = 0") &&
-      initSrc.includes("b.OnTimeBonus = 0") &&
-      initSrc.includes("b.CompletionBonus = 0"),
-    "init.lua missing Open-Bid Raid Chat preset values"
+    initSrc.includes("CommDKP:EnforceLockedBaselines()") &&
+      coreSrc.includes('CostSelection = "First Bidder"') &&
+      coreSrc.includes("BroadcastBids = true") &&
+      coreSrc.includes("AnnounceBid = true") &&
+      coreSrc.includes("AnnounceBidName = true") &&
+      coreSrc.includes("DeclineLowerBids = true") &&
+      coreSrc.includes("TwoHanded = 35") &&
+      coreSrc.includes("OneHanded = 25") &&
+      coreSrc.includes("BossKillBonus = 10") &&
+      coreSrc.includes("IntervalBonus = 0") &&
+      coreSrc.includes("OnTimeBonus = 0") &&
+      coreSrc.includes("CompletionBonus = 0"),
+    "init.lua / Core.lua missing Open-Bid Raid Chat preset values"
   );
 
   const ctxBarSrc = fs.readFileSync(
@@ -1448,6 +1449,787 @@ runCheck("9. Cross-addon wire sync compatibility (CommunityDKPForever v1.2.4)", 
   );
 
   return `${forkPrefixes.length} legacy prefixes + CDKPF-GSync/Loot/PRM verified (BuildNumber=1020400${upstreamChecked ? ", matched CommunityDKPForever on disk" : ""})`;
+});
+
+// ---------------------------------------------------------------------------
+// 10) Locked Touchin Tips baselines & UI lockdown
+// ---------------------------------------------------------------------------
+function runLuaSubset(source, globalEnv = {}) {
+  // Zero-dependency Lua 5.1 subset lexer, parser, and evaluator for headless verification
+  // of pure Lua addon logic extracted directly from source files.
+  const KEYWORDS = new Set([
+    "and", "break", "do", "else", "elseif", "end", "false", "for",
+    "function", "if", "in", "local", "nil", "not", "or", "repeat",
+    "return", "then", "true", "until", "while",
+  ]);
+  const tokens = [];
+  let i = 0;
+  const n = source.length;
+  while (i < n) {
+    const ch = source[i];
+    if (ch === " " || ch === "\t" || ch === "\r" || ch === "\n") {
+      i++;
+      continue;
+    }
+    if (ch === "-" && source[i + 1] === "-") {
+      if (source[i + 2] === "[" && source[i + 3] === "[") {
+        const end = source.indexOf("]]", i + 4);
+        i = end === -1 ? n : end + 2;
+      } else {
+        while (i < n && source[i] !== "\n") i++;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      const q = ch;
+      i++;
+      let s = "";
+      while (i < n && source[i] !== q) {
+        if (source[i] === "\\") {
+          i++;
+          const esc = source[i] || "";
+          if (esc === "n") s += "\n";
+          else if (esc === "t") s += "\t";
+          else if (esc === "r") s += "\r";
+          else s += esc;
+          i++;
+        } else {
+          s += source[i++];
+        }
+      }
+      i++;
+      tokens.push({ type: "str", value: s });
+      continue;
+    }
+    if (/[0-9]/.test(ch) || (ch === "." && /[0-9]/.test(source[i + 1] || ""))) {
+      let j = i;
+      while (j < n && /[0-9.]/.test(source[j])) j++;
+      tokens.push({ type: "num", value: Number(source.slice(i, j)) });
+      i = j;
+      continue;
+    }
+    if (/[A-Za-z_]/.test(ch)) {
+      let j = i;
+      while (j < n && /[A-Za-z0-9_]/.test(source[j])) j++;
+      const word = source.slice(i, j);
+      tokens.push({ type: KEYWORDS.has(word) ? "kw" : "id", value: word });
+      i = j;
+      continue;
+    }
+    const two = source.slice(i, i + 2);
+    if (two === "==" || two === "~=" || two === "<=" || two === ">=" || two === "..") {
+      tokens.push({ type: "op", value: two });
+      i += 2;
+      continue;
+    }
+    tokens.push({ type: "sym", value: ch });
+    i++;
+  }
+
+  let pos = 0;
+  const peek = (k = 0) => tokens[pos + k] || { type: "eof", value: "" };
+  const eat = (val) => {
+    const t = peek();
+    if (val !== undefined && t.value !== val) {
+      throw new Error(`Lua parse error: expected '${val}', got '${t.value}' (${t.type})`);
+    }
+    pos++;
+    return t;
+  };
+  const match = (val) => {
+    if (peek().value === val) {
+      pos++;
+      return true;
+    }
+    return false;
+  };
+
+  function parseBlock(stopWords) {
+    const stmts = [];
+    while (peek().type !== "eof" && !stopWords.has(peek().value)) {
+      while (match(";")) {}
+      if (peek().type === "eof" || stopWords.has(peek().value)) break;
+      stmts.push(parseStmt());
+      while (match(";")) {}
+    }
+    return stmts;
+  }
+
+  function parseParams() {
+    eat("(");
+    const params = [];
+    if (!match(")")) {
+      do {
+        params.push(eat().value);
+      } while (match(","));
+      eat(")");
+    }
+    return params;
+  }
+
+  function parseStmt() {
+    const t = peek();
+    if (t.type === "kw" && t.value === "local") {
+      eat("local");
+      if (peek().value === "function") {
+        eat("function");
+        const name = eat().value;
+        const params = parseParams();
+        const body = parseBlock(new Set(["end"]));
+        eat("end");
+        return { kind: "localFn", name, params, body };
+      }
+      const names = [eat().value];
+      while (match(",")) names.push(eat().value);
+      let values = [];
+      if (match("=")) values = parseExprList();
+      return { kind: "local", names, values };
+    }
+    if (t.type === "kw" && t.value === "function") {
+      eat("function");
+      const parts = [eat().value];
+      let method = null;
+      while (match(".")) parts.push(eat().value);
+      if (match(":")) method = eat().value;
+      const params = parseParams();
+      if (method) params.unshift("self");
+      const body = parseBlock(new Set(["end"]));
+      eat("end");
+      return { kind: "fnDecl", parts, method, params, body };
+    }
+    if (t.type === "kw" && t.value === "if") {
+      eat("if");
+      const branches = [];
+      const cond = parseExpr();
+      eat("then");
+      branches.push({ cond, body: parseBlock(new Set(["elseif", "else", "end"])) });
+      while (match("elseif")) {
+        const ec = parseExpr();
+        eat("then");
+        branches.push({ cond: ec, body: parseBlock(new Set(["elseif", "else", "end"])) });
+      }
+      let elseBody = null;
+      if (match("else")) {
+        elseBody = parseBlock(new Set(["end"]));
+      }
+      eat("end");
+      return { kind: "if", branches, elseBody };
+    }
+    if (t.type === "kw" && t.value === "for") {
+      eat("for");
+      const vars = [eat().value];
+      while (match(",")) vars.push(eat().value);
+      eat("in");
+      const iter = parseExpr();
+      eat("do");
+      const body = parseBlock(new Set(["end"]));
+      eat("end");
+      return { kind: "forIn", vars, iter, body };
+    }
+    if (t.type === "kw" && t.value === "return") {
+      eat("return");
+      const stop = new Set(["end", "else", "elseif", "eof"]);
+      const values = stop.has(peek().value) || peek().type === "eof" ? [] : parseExprList();
+      return { kind: "return", values };
+    }
+
+    const first = parseSuffixed();
+    if (peek().value === "=" || peek().value === ",") {
+      const targets = [first];
+      while (match(",")) targets.push(parseSuffixed());
+      eat("=");
+      const values = parseExprList();
+      return { kind: "assign", targets, values };
+    }
+    return { kind: "exprStmt", expr: first };
+  }
+
+  function parseExprList() {
+    const out = [parseExpr()];
+    while (match(",")) out.push(parseExpr());
+    return out;
+  }
+
+  function parseExpr() { return parseOr(); }
+  function parseOr() {
+    let left = parseAnd();
+    while (match("or")) left = { kind: "bin", op: "or", left, right: parseAnd() };
+    return left;
+  }
+  function parseAnd() {
+    let left = parseCmp();
+    while (match("and")) left = { kind: "bin", op: "and", left, right: parseCmp() };
+    return left;
+  }
+  function parseCmp() {
+    let left = parseConcat();
+    while (["==", "~=", "<", ">", "<=", ">="].includes(peek().value)) {
+      const op = eat().value;
+      left = { kind: "bin", op, left, right: parseConcat() };
+    }
+    return left;
+  }
+  function parseConcat() {
+    const left = parseAdd();
+    if (match("..")) return { kind: "bin", op: "..", left, right: parseConcat() };
+    return left;
+  }
+  function parseAdd() {
+    let left = parseMul();
+    while (peek().value === "+" || peek().value === "-") {
+      const op = eat().value;
+      left = { kind: "bin", op, left, right: parseMul() };
+    }
+    return left;
+  }
+  function parseMul() {
+    let left = parseUnary();
+    while (peek().value === "*" || peek().value === "/" || peek().value === "%") {
+      const op = eat().value;
+      left = { kind: "bin", op, left, right: parseUnary() };
+    }
+    return left;
+  }
+  function parseUnary() {
+    if (match("not")) return { kind: "unary", op: "not", arg: parseUnary() };
+    if (match("-")) return { kind: "unary", op: "-", arg: parseUnary() };
+    if (match("#")) return { kind: "unary", op: "#", arg: parseUnary() };
+    return parseSuffixed();
+  }
+  function parseSuffixed() {
+    let expr = parsePrimary();
+    while (true) {
+      if (match(".")) {
+        const key = eat().value;
+        expr = { kind: "index", obj: expr, key: { kind: "lit", value: key } };
+      } else if (match("[")) {
+        const key = parseExpr();
+        eat("]");
+        expr = { kind: "index", obj: expr, key };
+      } else if (match(":")) {
+        const method = eat().value;
+        const args = parseCallArgs();
+        expr = { kind: "methodCall", obj: expr, method, args };
+      } else if (peek().value === "(" || peek().value === "{" || peek().type === "str") {
+        const args = parseCallArgs();
+        expr = { kind: "call", fn: expr, args };
+      } else {
+        break;
+      }
+    }
+    return expr;
+  }
+  function parseCallArgs() {
+    if (peek().type === "str") return [{ kind: "lit", value: eat().value }];
+    if (peek().value === "{") return [parseTable()];
+    eat("(");
+    const args = [];
+    if (!match(")")) {
+      do { args.push(parseExpr()); } while (match(","));
+      eat(")");
+    }
+    return args;
+  }
+  function parsePrimary() {
+    const t = peek();
+    if (t.type === "num" || t.type === "str") { pos++; return { kind: "lit", value: t.value }; }
+    if (t.type === "kw" && t.value === "true") { pos++; return { kind: "lit", value: true }; }
+    if (t.type === "kw" && t.value === "false") { pos++; return { kind: "lit", value: false }; }
+    if (t.type === "kw" && t.value === "nil") { pos++; return { kind: "lit", value: undefined }; }
+    if (t.value === "{") return parseTable();
+    if (match("(")) {
+      const e = parseExpr();
+      eat(")");
+      return e;
+    }
+    if (t.type === "id") { pos++; return { kind: "var", name: t.value }; }
+    throw new Error(`Lua parse error: unexpected token '${t.value}' (${t.type})`);
+  }
+  function parseTable() {
+    eat("{");
+    const entries = [];
+    let arrIdx = 1;
+    while (!match("}")) {
+      if (match("[")) {
+        const key = parseExpr();
+        eat("]");
+        eat("=");
+        const val = parseExpr();
+        entries.push({ key, val });
+      } else if (peek().type === "id" && peek(1).value === "=") {
+        const key = eat().value;
+        eat("=");
+        const val = parseExpr();
+        entries.push({ key: { kind: "lit", value: key }, val });
+      } else {
+        const val = parseExpr();
+        entries.push({ key: { kind: "lit", value: arrIdx++ }, val });
+      }
+      if (!match(",") && !match(";")) {
+        eat("}");
+        break;
+      }
+    }
+    return { kind: "table", entries };
+  }
+
+  const ast = parseBlock(new Set());
+  const isTruthy = (v) => v !== false && v !== undefined && v !== null;
+  const MULTI = Symbol("luaMulti");
+  const unwrapOne = (v) => (v && typeof v === "object" && v[MULTI] ? v[MULTI][0] : v);
+  const unpackList = (exprs, scope) => {
+    const out = [];
+    for (let idx = 0; idx < exprs.length; idx++) {
+      const val = evalExprRaw(exprs[idx], scope);
+      if (val && typeof val === "object" && val[MULTI]) {
+        if (idx === exprs.length - 1) out.push(...val[MULTI]);
+        else out.push(val[MULTI][0]);
+      } else {
+        out.push(val);
+      }
+    }
+    return out;
+  };
+
+  const baseGlobals = {
+    type: (v) => {
+      if (v === undefined || v === null) return "nil";
+      if (typeof v === "boolean") return "boolean";
+      if (typeof v === "number") return "number";
+      if (typeof v === "string") return "string";
+      if (typeof v === "function") return "function";
+      return "table";
+    },
+    tostring: (v) => (v === undefined || v === null ? "nil" : String(v)),
+    tonumber: (v) => {
+      const num = Number(v);
+      return Number.isFinite(num) ? num : undefined;
+    },
+    wipe: (t) => {
+      if (t && typeof t === "object") {
+        for (const k of Object.keys(t)) delete t[k];
+      }
+      return t;
+    },
+    pairs: (t) => Object.entries(t || {}).filter(([, v]) => v !== undefined),
+    ipairs: (t) => {
+      const out = [];
+      for (let idx = 1; t && t[idx] !== undefined; idx++) out.push([idx, t[idx]]);
+      return out;
+    },
+    pcall: (fn, ...args) => {
+      try {
+        const res = fn(...args);
+        if (res && typeof res === "object" && res[MULTI]) {
+          return { [MULTI]: [true, ...res[MULTI]] };
+        }
+        return { [MULTI]: [true, res] };
+      } catch (err) {
+        return { [MULTI]: [false, String(err)] };
+      }
+    },
+  };
+  Object.assign(globalEnv, baseGlobals);
+  globalEnv._G = globalEnv;
+
+  const newScope = (parent) => ({ parent, vars: Object.create(null) });
+  const getVar = (scope, name) => {
+    for (let s = scope; s; s = s.parent) {
+      if (Object.prototype.hasOwnProperty.call(s.vars, name)) return s.vars[name];
+    }
+    return globalEnv[name];
+  };
+  const setVar = (scope, name, val) => {
+    for (let s = scope; s; s = s.parent) {
+      if (Object.prototype.hasOwnProperty.call(s.vars, name)) {
+        s.vars[name] = val;
+        return;
+      }
+    }
+    globalEnv[name] = val;
+  };
+
+  function makeFn(params, body, closureScope) {
+    return (...args) => {
+      const fnScope = newScope(closureScope);
+      for (let p = 0; p < params.length; p++) {
+        fnScope.vars[params[p]] = args[p];
+      }
+      const res = execBlock(body, fnScope);
+      if (res && res.returned) {
+        if (res.values.length <= 1) return res.values[0];
+        return { [MULTI]: res.values };
+      }
+      return undefined;
+    };
+  }
+
+  function evalExpr(expr, scope) {
+    return unwrapOne(evalExprRaw(expr, scope));
+  }
+
+  function evalExprRaw(expr, scope) {
+    switch (expr.kind) {
+      case "lit": return expr.value;
+      case "var": return getVar(scope, expr.name);
+      case "table": {
+        const tbl = {};
+        for (const e of expr.entries) {
+          const k = evalExpr(e.key, scope);
+          const v = evalExpr(e.val, scope);
+          if (k !== undefined && v !== undefined) tbl[k] = v;
+        }
+        return tbl;
+      }
+      case "index": {
+        const obj = evalExpr(expr.obj, scope);
+        const key = evalExpr(expr.key, scope);
+        return obj ? obj[key] : undefined;
+      }
+      case "unary": {
+        const v = evalExpr(expr.arg, scope);
+        if (expr.op === "not") return !isTruthy(v);
+        if (expr.op === "-") return -Number(v);
+        if (expr.op === "#") return v ? Object.keys(v).length : 0;
+        return undefined;
+      }
+      case "bin": {
+        if (expr.op === "and") {
+          const l = evalExpr(expr.left, scope);
+          return isTruthy(l) ? evalExpr(expr.right, scope) : l;
+        }
+        if (expr.op === "or") {
+          const l = evalExpr(expr.left, scope);
+          return isTruthy(l) ? l : evalExpr(expr.right, scope);
+        }
+        const l = evalExpr(expr.left, scope);
+        const r = evalExpr(expr.right, scope);
+        switch (expr.op) {
+          case "==": return l === r;
+          case "~=": return l !== r;
+          case "<": return l < r;
+          case ">": return l > r;
+          case "<=": return l <= r;
+          case ">=": return l >= r;
+          case "..": return String(l ?? "") + String(r ?? "");
+          case "+": return Number(l) + Number(r);
+          case "-": return Number(l) - Number(r);
+          case "*": return Number(l) * Number(r);
+          case "/": return Number(l) / Number(r);
+          case "%": return Number(l) % Number(r);
+        }
+        return undefined;
+      }
+      case "call": {
+        const fn = evalExpr(expr.fn, scope);
+        if (typeof fn !== "function") throw new Error("Attempt to call non-function");
+        const args = unpackList(expr.args, scope);
+        return fn(...args);
+      }
+      case "methodCall": {
+        const obj = evalExpr(expr.obj, scope);
+        const fn = obj && obj[expr.method];
+        if (typeof fn !== "function") throw new Error(`Attempt to call missing method '${expr.method}'`);
+        const args = unpackList(expr.args, scope);
+        return fn(obj, ...args);
+      }
+      default:
+        throw new Error(`Unsupported Lua expr kind: ${expr.kind}`);
+    }
+  }
+
+  function assignTarget(target, val, scope) {
+    if (target.kind === "var") {
+      setVar(scope, target.name, val);
+    } else if (target.kind === "index") {
+      const obj = evalExpr(target.obj, scope);
+      const key = evalExpr(target.key, scope);
+      if (val === undefined) delete obj[key];
+      else obj[key] = val;
+    } else {
+      throw new Error(`Unsupported assignment target: ${target.kind}`);
+    }
+  }
+
+  function execBlock(stmts, scope) {
+    for (const st of stmts) {
+      switch (st.kind) {
+        case "local": {
+          const vals = unpackList(st.values, scope);
+          for (let idx = 0; idx < st.names.length; idx++) {
+            scope.vars[st.names[idx]] = vals[idx];
+          }
+          break;
+        }
+        case "localFn": {
+          scope.vars[st.name] = undefined;
+          scope.vars[st.name] = makeFn(st.params, st.body, scope);
+          break;
+        }
+        case "fnDecl": {
+          const fn = makeFn(st.params, st.body, scope);
+          if (st.parts.length === 1 && !st.method) {
+            setVar(scope, st.parts[0], fn);
+          } else {
+            let cur = getVar(scope, st.parts[0]);
+            for (let p = 1; p < st.parts.length - (st.method ? 0 : 1); p++) {
+              cur = cur[st.parts[p]];
+            }
+            const key = st.method || st.parts[st.parts.length - 1];
+            cur[key] = fn;
+          }
+          break;
+        }
+        case "assign": {
+          const vals = unpackList(st.values, scope);
+          for (let idx = 0; idx < st.targets.length; idx++) {
+            assignTarget(st.targets[idx], vals[idx], scope);
+          }
+          break;
+        }
+        case "exprStmt":
+          evalExprRaw(st.expr, scope);
+          break;
+        case "if": {
+          let ran = false;
+          for (const br of st.branches) {
+            if (isTruthy(evalExpr(br.cond, scope))) {
+              const res = execBlock(br.body, newScope(scope));
+              if (res && res.returned) return res;
+              ran = true;
+              break;
+            }
+          }
+          if (!ran && st.elseBody) {
+            const res = execBlock(st.elseBody, newScope(scope));
+            if (res && res.returned) return res;
+          }
+          break;
+        }
+        case "forIn": {
+          const entries = evalExpr(st.iter, scope);
+          for (const pair of entries) {
+            const loopScope = newScope(scope);
+            for (let v = 0; v < st.vars.length; v++) {
+              loopScope.vars[st.vars[v]] = pair[v];
+            }
+            const res = execBlock(st.body, loopScope);
+            if (res && res.returned) return res;
+          }
+          break;
+        }
+        case "return":
+          return { returned: true, values: unpackList(st.values, scope) };
+        default:
+          throw new Error(`Unsupported Lua stmt kind: ${st.kind}`);
+      }
+    }
+    return null;
+  }
+
+  execBlock(ast, newScope(null));
+  return globalEnv;
+}
+
+runCheck("10. Locked Touchin Tips baselines & UI lockdown", () => {
+  const coreSrc = fs.readFileSync(path.join(REPO_ROOT, "Core.lua"), "utf8");
+  const plusOneSrc = fs.readFileSync(path.join(REPO_ROOT, "Modules", "PlusOneRoll.lua"), "utf8");
+  const tabsSrc = fs.readFileSync(path.join(REPO_ROOT, "ConfigMenuTabs.lua"), "utf8");
+  const mainSrc = fs.readFileSync(path.join(REPO_ROOT, "CommunityDKP.lua"), "utf8");
+  const biddingSrc = fs.readFileSync(path.join(REPO_ROOT, "Modules", "Bidding.lua"), "utf8");
+
+  // 10A) Headless Lua execution of Core.lua's CommDKP:EnforceLockedBaselines()
+  const baselineStart = coreSrc.indexOf("CommDKP.LOCKED_BASELINES = {");
+  assert.ok(baselineStart >= 0, "Core.lua missing CommDKP.LOCKED_BASELINES");
+  const baselineChunk = coreSrc.slice(baselineStart);
+
+  const dirtyMinBidsTeam0 = { "19375": { item: "Mish'undare", minbid: 5 } };
+  const dirtyMaxBidsTeam0 = { "19375": { item: "Mish'undare", maxbid: 50 } };
+  const minBidsRoot = { "0": dirtyMinBidsTeam0 };
+  const maxBidsRoot = { "0": dirtyMaxBidsTeam0 };
+
+  const coreEnv = {
+    core: {
+      DB: {
+        modes: {
+          mode: "Zero Sum",
+          costvalue: "Percent",
+          CostSelection: "Second Bidder",
+          channels: { raid: false, whisper: true, guild: true },
+          BroadcastBids: false,
+          AnnounceBid: false,
+          AnnounceBidName: false,
+          AnnounceRaidWarning: true,
+          DeclineLowerBids: false,
+          AntiSnipe: 0,
+          SubZeroBidding: true,
+          AllowNegativeBidders: true,
+          AddToNegative: true,
+          increment: 60,
+          rounding: 2,
+          Inflation: 5,
+          StandbyOptIn: true,
+          OnlineOnly: false,
+          SameZoneOnly: true,
+          AutoAward: false,
+        },
+        DKPBonus: {
+          BossKillBonus: 5,
+          NewBossKillBonus: 5,
+          OnTimeBonus: 15,
+          CompletionBonus: 20,
+          IntervalBonus: 10,
+          GiveRaidStart: true,
+          GiveRaidEnd: true,
+          IncStandby: false,
+          AutoIncStandby: false,
+          StandbyPercentage: 50,
+          DecayPercentage: 0,
+          UnexcusedAbsence: 0,
+          BidTimer: 45,
+        },
+        MinBidBySlot: {
+          TwoHanded: 10, OneHanded: 10, Trinket: 10,
+          Head: 10, Chest: 10, Legs: 10,
+          Shoulders: 10, Hands: 10, Belt: 10, Boots: 10, Bracers: 70,
+          Neck: 10, Cloak: 10, Ring: 10, OffHand: 10, Range: 10, Other: 1,
+        },
+        MaxBidBySlot: { Bracers: 500, TwoHanded: 999 },
+        defaults: { CustomMinBid: true, CustomMaxBid: true, DecreaseDisenchantValue: true },
+      },
+    },
+    CommDKP_MinBids: minBidsRoot,
+    CommDKP_MaxBids: maxBidsRoot,
+    CommDKP: {
+      GetTable: (_self, tbl, hasTeam, teamId) => {
+        if (!tbl) return undefined;
+        if (hasTeam) return tbl[teamId !== undefined ? String(teamId) : "0"];
+        return tbl;
+      },
+      GetGuildTeamList: () => ({ 1: { 1: 0, 2: "Touchin Sword Tips" } }),
+    },
+  };
+
+  runLuaSubset(baselineChunk, coreEnv);
+  assert.equal(typeof coreEnv.CommDKP.EnforceLockedBaselines, "function", "EnforceLockedBaselines not defined");
+  const okEnforce = coreEnv.CommDKP.EnforceLockedBaselines(coreEnv.CommDKP);
+  assert.equal(okEnforce, true, "EnforceLockedBaselines must return true");
+
+  const db = coreEnv.core.DB;
+  assert.equal(db.modes.mode, "Minimum Bid Values");
+  assert.equal(db.modes.costvalue, "Integer");
+  assert.equal(db.modes.CostSelection, "First Bidder");
+  assert.deepEqual(db.modes.channels, { raid: true, whisper: false, guild: false });
+  assert.equal(db.modes.BroadcastBids, true);
+  assert.equal(db.modes.AnnounceBid, true);
+  assert.equal(db.modes.AnnounceBidName, true);
+  assert.equal(db.modes.AnnounceRaidWarning, false);
+  assert.equal(db.modes.DeclineLowerBids, true);
+  assert.equal(db.modes.AntiSnipe, 15);
+  assert.equal(db.modes.SubZeroBidding, false);
+  assert.equal(db.modes.AllowNegativeBidders, false);
+  assert.equal(db.modes.AddToNegative, false);
+  assert.equal(db.modes.increment, 0);
+  assert.equal(db.modes.rounding, 0);
+  assert.equal(db.modes.Inflation, 0);
+  assert.equal(db.modes.StandbyOptIn, false);
+  assert.equal(db.modes.OnlineOnly, true);
+  assert.equal(db.modes.SameZoneOnly, false);
+  assert.equal(db.modes.AutoAward, true);
+
+  assert.equal(db.DKPBonus.BossKillBonus, 10);
+  assert.equal(db.DKPBonus.NewBossKillBonus, 10);
+  assert.equal(db.DKPBonus.OnTimeBonus, 0);
+  assert.equal(db.DKPBonus.CompletionBonus, 0);
+  assert.equal(db.DKPBonus.IntervalBonus, 0);
+  assert.equal(db.DKPBonus.GiveRaidStart, false);
+  assert.equal(db.DKPBonus.GiveRaidEnd, false);
+  assert.equal(db.DKPBonus.IncStandby, true);
+  assert.equal(db.DKPBonus.AutoIncStandby, true);
+  assert.equal(db.DKPBonus.StandbyPercentage, 100);
+  assert.equal(db.DKPBonus.DecayPercentage, 20);
+  assert.equal(db.DKPBonus.UnexcusedAbsence, -20);
+  assert.equal(db.DKPBonus.BidTimer, 30);
+
+  assert.deepEqual(db.MinBidBySlot, {
+    TwoHanded: 35,
+    OneHanded: 25,
+    Trinket: 25,
+    Head: 20,
+    Chest: 20,
+    Legs: 20,
+    Shoulders: 15,
+    Hands: 15,
+    Belt: 15,
+    Boots: 15,
+    Bracers: 15,
+    Neck: 15,
+    Cloak: 15,
+    Ring: 15,
+    OffHand: 15,
+    Range: 15,
+    Other: 10,
+  });
+  for (const slot of Object.keys(db.MinBidBySlot)) {
+    assert.equal(db.MaxBidBySlot[slot], 0, `MaxBidBySlot.${slot} must be 0`);
+  }
+  assert.equal(db.defaults.CustomMinBid, false);
+  assert.equal(db.defaults.CustomMaxBid, false);
+  assert.equal(db.defaults.DecreaseDisenchantValue, false);
+  assert.equal(Object.keys(dirtyMinBidsTeam0).length, 0, "CommDKP_MinBids team 0 must be wiped");
+  assert.equal(Object.keys(dirtyMaxBidsTeam0).length, 0, "CommDKP_MaxBids team 0 must be wiped");
+
+  // 10B) Headless Lua execution of PlusOneRoll.lua's PlusOne.EnsureDB()
+  const durLine = /PlusOne\.DEFAULT_DURATION\s*=\s*\d+/.exec(plusOneSrc);
+  assert.ok(durLine, "PlusOneRoll.lua missing PlusOne.DEFAULT_DURATION");
+  const todayFn = extractLuaFunctionBody(plusOneSrc, /local function TodayDate\(/);
+  const ensureDbFn = extractLuaFunctionBody(plusOneSrc, /function PlusOne\.EnsureDB\(/);
+  const plusOneChunk = `${durLine[0]}\n${todayFn}\n${ensureDbFn}`;
+
+  const plusOneEnv = {
+    PlusOne: {},
+    TouchinTipsDKP_PlusOne: {
+      config: { duration: 45, srUsesPlusOne: true, maxSRPerPlayer: 5 },
+    },
+    date: () => "2026-12-14",
+  };
+  runLuaSubset(plusOneChunk, plusOneEnv);
+  const pDb = plusOneEnv.PlusOne.EnsureDB();
+  assert.equal(pDb.config.duration, 20, "PlusOne.EnsureDB must snap duration to 20");
+  assert.equal(pDb.config.srUsesPlusOne, false, "PlusOne.EnsureDB must snap srUsesPlusOne to false");
+  assert.equal(pDb.config.maxSRPerPlayer, 2, "PlusOne.EnsureDB must snap maxSRPerPlayer to 2");
+
+  // 10C) Static UI & Bidding lockdown assertions
+  const tabOrderMatch = /local\s+MAIN_SIDE_TAB_ORDER\s*=\s*\{([^}]*)\}/.exec(tabsSrc);
+  assert.ok(tabOrderMatch, "ConfigMenuTabs.lua missing MAIN_SIDE_TAB_ORDER");
+  const tabOrderNums = tabOrderMatch[1]
+    .split(",")
+    .map((s) => Number(s.trim()))
+    .filter((n) => Number.isFinite(n));
+  assert.ok(!tabOrderNums.includes(7), "MAIN_SIDE_TAB_ORDER must omit tab 7 (Pricing)");
+  assert.ok(!tabOrderNums.includes(8), "MAIN_SIDE_TAB_ORDER must omit tab 8 (Manage Team)");
+  assert.deepEqual(tabOrderNums, [1, 3, 2, 4, 5, 6], "Unexpected MAIN_SIDE_TAB_ORDER");
+
+  assert.ok(
+    !/TeamViewChangerDropDown:SetShown\s*\(\s*not\s+isPRM\s*\)/.test(mainSrc),
+    "CommunityDKP.lua must not call TeamViewChangerDropDown:SetShown(not isPRM)"
+  );
+  assert.ok(
+    mainSrc.includes("TeamViewChangerDropDown:Hide()") && mainSrc.includes("TeamViewChangerLabel:Hide()"),
+    "CommunityDKP.lua must keep TeamViewChangerDropDown & TeamViewChangerLabel hidden"
+  );
+
+  const getMinBidBody = extractLuaFunctionBody(biddingSrc, /function CommDKP:GetMinBid\(/);
+  assert.ok(
+    !getMinBidBody.includes("GetItemPrice"),
+    "Bidding.lua CommDKP:GetMinBid must not call GetItemPrice"
+  );
+  assert.ok(
+    getMinBidBody.includes("CommDKP:GetItemLocBid(core.DB.MinBidBySlot, itemLink)"),
+    "Bidding.lua CommDKP:GetMinBid must return GetItemLocBid(core.DB.MinBidBySlot, itemLink)"
+  );
+
+  return "EnforceLockedBaselines & PlusOne.EnsureDB verified via headless Lua execution; UI/Bidding lockdown assertions passed";
 });
 
 if (failures.length > 0) {

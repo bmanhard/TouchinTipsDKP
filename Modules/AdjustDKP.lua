@@ -535,8 +535,7 @@ function CommDKP:AdjustDKPTab_Create()
 		GameTooltip:Hide()
 	end)
 
-	-- weekly decay Editbox
-
+	-- weekly decay Editbox (locked to 20% for Touchin Tips)
 	CommDKP.ConfigTab2.decayDKP = CreateFrame("EditBox", nil, dBody)
 
 	CommDKP.ConfigTab2.decayDKP:SetPoint("TOPLEFT", dBody, "TOPLEFT", W.PAD, -24)
@@ -544,22 +543,31 @@ function CommDKP:AdjustDKPTab_Create()
 	CommDKP.ConfigTab2.decayDKP:SetMultiLine(false)
 	CommDKP.ConfigTab2.decayDKP:SetSize(60, W.H)
 	CommDKP.ConfigTab2.decayDKP:SetMaxLetters(4)
-	CommDKP.ConfigTab2.decayDKP:SetNumber(tonumber(core.DB.DKPBonus.DecayPercentage))
+	CommDKP.ConfigTab2.decayDKP:SetNumber(20)
+	CommDKP.ConfigTab2.decayDKP:EnableMouse(false)
+	CommDKP.ConfigTab2.decayDKP:SetScript("OnEditFocusGained", function(self)
+		self:ClearFocus()
+	end)
 	CommDKP.ConfigTab2.decayDKP:SetScript("OnEscapePressed", function(self)    -- clears focus on esc
 		self:ClearFocus()
+	end)
+	CommDKP.ConfigTab2.decayDKP:SetScript("OnTextChanged", function(self, userInput)
+		if userInput or self:GetNumber() ~= 20 then
+			self:SetNumber(20)
+		end
 	end)
 
 	CommDKP.ConfigTab2.decayDKP:SetScript("OnEnter", function(self)
 		GameTooltip:SetOwner(self, "ANCHOR_RIGHT");
 		GameTooltip:SetText(L["WEEKLYDKPDECAY"], 0.25, 0.75, 0.90, 1, true);
-		GameTooltip:AddLine(L["WEEKLYDECAYTTDESC"], 1.0, 1.0, 1.0, true);
-		GameTooltip:AddLine(L["WEEKLYDECAYTTWARN"], 1.0, 0, 0, true);
+		GameTooltip:AddLine("Locked to 20% weekly DKP decay.", 1.0, 1.0, 1.0, true);
 		GameTooltip:Show();
 	end)
 	CommDKP.ConfigTab2.decayDKP:SetScript("OnLeave", function(self)
 		GameTooltip:Hide()
 	end)
 	W.StyleEditBox(CommDKP.ConfigTab2.decayDKP, { numeric = true })
+	CommDKP.ConfigTab2.decayDKP:SetNumber(20)
 
 	CommDKP.ConfigTab2.decayDKPHeader = W.CreateText(dBody, "label", L["WEEKLYDKPDECAY"], "LEFT")
 	CommDKP.ConfigTab2.decayDKPHeader:SetPoint("TOPLEFT", dBody, "TOPLEFT", W.PAD, -8);
@@ -585,24 +593,13 @@ function CommDKP:AdjustDKPTab_Create()
 		GameTooltip:Hide()
 	end)
 
-	-- add to negative dkp checkbox
+	-- add to negative dkp checkbox (permanently hidden & false for Touchin Tips)
+	core.DB.modes.AddToNegative = false
 	CommDKP.ConfigTab2.AddNegative = W.CreateCheckbox(dBody, nil, L["ADDNEGVALUES"]);
-	CommDKP.ConfigTab2.AddNegative:SetChecked(core.DB.modes.AddToNegative)
+	CommDKP.ConfigTab2.AddNegative:SetChecked(false)
 	CommDKP.ConfigTab2.AddNegative:SetPoint("TOPLEFT", dBody, "TOPLEFT", W.PAD, -82);
-	CommDKP.ConfigTab2.AddNegative:SetScript("OnClick", function(self)
-		core.DB.modes.AddToNegative = self:GetChecked();
-		PlaySound(808)
-	end)
-	CommDKP.ConfigTab2.AddNegative:SetScript("OnEnter", function(self)
-		GameTooltip:SetOwner(self, "ANCHOR_RIGHT");
-		GameTooltip:SetText(L["ADDNEGVALUES"], 0.25, 0.75, 0.90, 1, true);
-		GameTooltip:AddLine(L["ADDNEGTTDESC"], 1.0, 1.0, 1.0, true);
-		GameTooltip:AddLine(L["ADDNEGTTWARN"], 1.0, 0, 0, true);
-		GameTooltip:Show();
-	end)
-	CommDKP.ConfigTab2.AddNegative:SetScript("OnLeave", function(self)
-		GameTooltip:Hide()
-	end)
+	CommDKP.ConfigTab2.AddNegative.GetChecked = function() return false end
+	CommDKP.ConfigTab2.AddNegative:Hide()
 
 	CommDKP.ConfigTab2.decayButton = self:CreateButton("BOTTOMRIGHT", dBody, "BOTTOMRIGHT", -W.PAD, W.PAD, L["APPLYDECAY"]);
 	CommDKP.ConfigTab2.decayButton:SetSize(110, W.H)
@@ -705,8 +702,15 @@ function CommDKP:AdjustDKPTab_Create()
 	    CommDKP.ConfigTab2.RaidTimerContainer.Bonus = W.CreateText(well, "readout", "|cff00ff000|r", "RIGHT")   -- AD-19 R1: green idle bonus
 	    CommDKP.ConfigTab2.RaidTimerContainer.Bonus:SetPoint("BOTTOMRIGHT", well, "BOTTOMRIGHT", -8, 7);
 
+	    -- Read-only guidance caption (replaces the 5 rule-mutating controls)
+	    local rtCaption = W.CreateCaption(rBody,
+	    	"Click Initialize Raid during Main 20-Man DKP raids to arm automatic +10 Boss Kill DKP (100% Bench/Standby included). Leave off during Onyxia, JV 20-Man, and 10-Mans.", 6)
+	    rtCaption:SetWidth(RT_INNER)
+	    rtCaption:SetPoint("TOPLEFT", well, "BOTTOMLEFT", 0, -10)
+	    CommDKP.ConfigTab2.RaidTimerContainer.RuleCaption = rtCaption
+
 	    -- Start Raid Timer Button
-	    CommDKP.ConfigTab2.RaidTimerContainer.StartTimer = self:CreateButton("TOPLEFT", rBody, "TOPLEFT", W.PAD, -214, L["INITRAID"]);
+	    CommDKP.ConfigTab2.RaidTimerContainer.StartTimer = self:CreateButton("TOPLEFT", rtCaption, "BOTTOMLEFT", 0, -12, L["INITRAID"]);
 		CommDKP.ConfigTab2.RaidTimerContainer.StartTimer:SetSize(HALF, W.H)
 		W.StyleButton(CommDKP.ConfigTab2.RaidTimerContainer.StartTimer, "primary")
 		CommDKP.ConfigTab2.RaidTimerContainer.StartTimer:SetScript("OnClick", function(self)
@@ -809,7 +813,7 @@ function CommDKP:AdjustDKPTab_Create()
 		end)
 
 		-- Pause Raid Timer Button
-	    CommDKP.ConfigTab2.RaidTimerContainer.PauseTimer = self:CreateButton("TOPLEFT", rBody, "TOPLEFT", W.PAD + HALF + 6, -214, L["PAUSERAID"]);
+	    CommDKP.ConfigTab2.RaidTimerContainer.PauseTimer = self:CreateButton("TOPLEFT", rtCaption, "BOTTOMLEFT", HALF + 6, -12, L["PAUSERAID"]);
 		CommDKP.ConfigTab2.RaidTimerContainer.PauseTimer:SetSize(HALF, W.H)
 		CommDKP.ConfigTab2.RaidTimerContainer.PauseTimer:Hide();
 		CommDKP.ConfigTab2.RaidTimerContainer.PauseTimer:SetScript("OnClick", function(self)
@@ -838,190 +842,43 @@ function CommDKP:AdjustDKPTab_Create()
 			GameTooltip:Hide()
 		end)
 
-		-- Award Interval Editbox
-		if not core.DB.modes.increment then core.DB.modes.increment = 60 end
-
+		-- Hidden locked rule-mutating controls (kept initialized to 0, 0, false, false, true for StartTimer/PauseTimer/RaidTimer.lua)
 		CommDKP.ConfigTab2.RaidTimerContainer.interval = CreateFrame("EditBox", nil, rBody)
-
-		CommDKP.ConfigTab2.RaidTimerContainer.interval:SetPoint("TOPLEFT", rBody, "TOPLEFT", W.PAD, -96)
+		CommDKP.ConfigTab2.RaidTimerContainer.interval:SetSize(1, 1)
 		CommDKP.ConfigTab2.RaidTimerContainer.interval:SetAutoFocus(false)
-		CommDKP.ConfigTab2.RaidTimerContainer.interval:SetMultiLine(false)
-		CommDKP.ConfigTab2.RaidTimerContainer.interval:SetSize(HALF, W.H)
-		CommDKP.ConfigTab2.RaidTimerContainer.interval:SetMaxLetters(5)
-		CommDKP.ConfigTab2.RaidTimerContainer.interval:SetNumber(tonumber(core.DB.modes.increment))
-		CommDKP.ConfigTab2.RaidTimerContainer.interval:SetScript("OnTextChanged", function(self)    -- clears focus on esc
-			if tonumber(self:GetNumber()) then
-				core.DB.modes.increment = self:GetNumber();
-			else
-				StaticPopupDialogs["ALERT_NUMBER"] = {
-					text = L["INCREMENTINVALIDWARN"],
-					button1 = L["OK"],
-					timeout = 0,
-					whileDead = true,
-					hideOnEscape = true,
-					preferredIndex = 3,
-				}
-				StaticPopup_Show ("ALERT_NUMBER")
-			end
-		end)
-		CommDKP.ConfigTab2.RaidTimerContainer.interval:SetScript("OnEscapePressed", function(self)    -- clears focus on esc
-			self:HighlightText(0,0)
-			self:ClearFocus()
-		end)
-		CommDKP.ConfigTab2.RaidTimerContainer.interval:SetScript("OnEnterPressed", function(self)    -- clears focus on esc
-			self:HighlightText(0,0)
-			self:ClearFocus()
-		end)
-		CommDKP.ConfigTab2.RaidTimerContainer.interval:SetScript("OnTabPressed", function(self)    -- clears focus on esc
-			self:HighlightText(0,0)
-			CommDKP.ConfigTab2.RaidTimerContainer.bonusvalue:SetFocus()
-			CommDKP.ConfigTab2.RaidTimerContainer.bonusvalue:HighlightText()
-		end)
-
-		CommDKP.ConfigTab2.RaidTimerContainer.interval:SetScript("OnEnter", function(self)
-			GameTooltip:SetOwner(self, "ANCHOR_RIGHT");
-			GameTooltip:SetText(L["AWARDINTERVAL"], 0.25, 0.75, 0.90, 1, true);
-			GameTooltip:AddLine(L["AWARDINTERVALTTDESC"], 1.0, 1.0, 1.0, true);
-			GameTooltip:AddLine(L["AWARDINTERVALTTWARN"], 1.0, 0, 0, true);
-			GameTooltip:Show();
-		end)
-		CommDKP.ConfigTab2.RaidTimerContainer.interval:SetScript("OnLeave", function(self)
-			GameTooltip:Hide()
-		end)
-		W.StyleEditBox(CommDKP.ConfigTab2.RaidTimerContainer.interval, { numeric = true })
+		CommDKP.ConfigTab2.RaidTimerContainer.interval:SetNumber(0)
+		CommDKP.ConfigTab2.RaidTimerContainer.interval:Hide()
 
 		CommDKP.ConfigTab2.RaidTimerContainer.intervalHeader = W.CreateText(rBody, "label", L["INTERVAL"], "LEFT")
-	    CommDKP.ConfigTab2.RaidTimerContainer.intervalHeader:SetPoint("BOTTOMLEFT", CommDKP.ConfigTab2.RaidTimerContainer.interval, "TOPLEFT", 0, 4);
-
-	    -- Award Value Editbox
-	    if not core.DB.DKPBonus.IntervalBonus then core.DB.DKPBonus.IntervalBonus = 15 end
+		CommDKP.ConfigTab2.RaidTimerContainer.intervalHeader:Hide()
 
 		CommDKP.ConfigTab2.RaidTimerContainer.bonusvalue = CreateFrame("EditBox", nil, rBody)
-
-		CommDKP.ConfigTab2.RaidTimerContainer.bonusvalue:SetPoint("LEFT", CommDKP.ConfigTab2.RaidTimerContainer.interval, "RIGHT", 6, 0)
+		CommDKP.ConfigTab2.RaidTimerContainer.bonusvalue:SetSize(1, 1)
 		CommDKP.ConfigTab2.RaidTimerContainer.bonusvalue:SetAutoFocus(false)
-		CommDKP.ConfigTab2.RaidTimerContainer.bonusvalue:SetMultiLine(false)
-		CommDKP.ConfigTab2.RaidTimerContainer.bonusvalue:SetSize(HALF, W.H)
-		CommDKP.ConfigTab2.RaidTimerContainer.bonusvalue:SetMaxLetters(5)
-		CommDKP.ConfigTab2.RaidTimerContainer.bonusvalue:SetNumber(tonumber(core.DB.DKPBonus.IntervalBonus))
-		CommDKP.ConfigTab2.RaidTimerContainer.bonusvalue:SetScript("OnTextChanged", function(self)    -- clears focus on esc
-			if tonumber(self:GetNumber()) then
-				core.DB.DKPBonus.IntervalBonus = self:GetNumber();
-			else
-				StaticPopupDialogs["ALERT_NUMBER"] = {
-					text = L["INCREMENTINVALIDWARN"],
-					button1 = L["OK"],
-					timeout = 0,
-					whileDead = true,
-					hideOnEscape = true,
-					preferredIndex = 3,
-				}
-				StaticPopup_Show ("ALERT_NUMBER")
-			end
-		end)
-		CommDKP.ConfigTab2.RaidTimerContainer.bonusvalue:SetScript("OnEscapePressed", function(self)    -- clears focus on esc
-			self:HighlightText(0,0)
-			self:ClearFocus()
-		end)
-		CommDKP.ConfigTab2.RaidTimerContainer.bonusvalue:SetScript("OnEnterPressed", function(self)    -- clears focus on esc
-			self:HighlightText(0,0)
-			self:ClearFocus()
-		end)
-		CommDKP.ConfigTab2.RaidTimerContainer.bonusvalue:SetScript("OnTabPressed", function(self)    -- clears focus on esc
-			self:HighlightText(0,0)
-			CommDKP.ConfigTab2.RaidTimerContainer.interval:SetFocus()
-			CommDKP.ConfigTab2.RaidTimerContainer.interval:HighlightText()
-		end)
-
-		CommDKP.ConfigTab2.RaidTimerContainer.bonusvalue:SetScript("OnEnter", function(self)
-			GameTooltip:SetOwner(self, "ANCHOR_RIGHT");
-			GameTooltip:SetText(L["AWARDBONUS"], 0.25, 0.75, 0.90, 1, true);
-			GameTooltip:AddLine(L["AWARDBONUSTTDESC"], 1.0, 1.0, 1.0, true);
-			GameTooltip:Show();
-		end)
-		CommDKP.ConfigTab2.RaidTimerContainer.bonusvalue:SetScript("OnLeave", function(self)
-			GameTooltip:Hide()
-		end)
-		W.StyleEditBox(CommDKP.ConfigTab2.RaidTimerContainer.bonusvalue, { numeric = true })
+		CommDKP.ConfigTab2.RaidTimerContainer.bonusvalue:SetNumber(0)
+		CommDKP.ConfigTab2.RaidTimerContainer.bonusvalue:Hide()
 
 		CommDKP.ConfigTab2.RaidTimerContainer.bonusvalueHeader = W.CreateText(rBody, "label", L["BONUS"], "LEFT")
-	    CommDKP.ConfigTab2.RaidTimerContainer.bonusvalueHeader:SetPoint("BOTTOMLEFT", CommDKP.ConfigTab2.RaidTimerContainer.bonusvalue, "TOPLEFT", 0, 4);
-    	
-    	-- Give On Time Bonus Checkbox
+		CommDKP.ConfigTab2.RaidTimerContainer.bonusvalueHeader:Hide()
+
 		CommDKP.ConfigTab2.RaidTimerContainer.StartBonus = W.CreateCheckbox(rBody, nil, L["GIVEONTIMEBONUS"]);
-		CommDKP.ConfigTab2.RaidTimerContainer.StartBonus:SetChecked(core.DB.DKPBonus.GiveRaidStart)
-		CommDKP.ConfigTab2.RaidTimerContainer.StartBonus:SetPoint("TOPLEFT", rBody, "TOPLEFT", W.PAD, -130);
+		CommDKP.ConfigTab2.RaidTimerContainer.StartBonus:SetChecked(false)
+		CommDKP.ConfigTab2.RaidTimerContainer.StartBonus:Hide()
 
-		CommDKP.ConfigTab2.RaidTimerContainer.StartBonus:SetScript("OnClick", function(self)
-			if self:GetChecked() then
-				core.DB.DKPBonus.GiveRaidStart = true;
-				PlaySound(808)
-			else
-				core.DB.DKPBonus.GiveRaidStart = false;
-			end
-		end)
-		CommDKP.ConfigTab2.RaidTimerContainer.StartBonus:SetScript("OnEnter", function(self)
-			GameTooltip:SetOwner(self, "ANCHOR_RIGHT");
-			GameTooltip:SetText(L["GIVEONTIMEBONUS"], 0.25, 0.75, 0.90, 1, true);
-			GameTooltip:AddLine(L["GIVEONTIMETTDESC"], 1.0, 1.0, 1.0, true);
-			GameTooltip:Show();
-		end)
-		CommDKP.ConfigTab2.RaidTimerContainer.StartBonus:SetScript("OnLeave", function(self)
-			GameTooltip:Hide()
-		end)
-
-		-- Give Raid End Bonus Checkbox
 		CommDKP.ConfigTab2.RaidTimerContainer.EndRaidBonus = W.CreateCheckbox(rBody, nil, L["GIVEENDBONUS"]);
-		CommDKP.ConfigTab2.RaidTimerContainer.EndRaidBonus:SetChecked(core.DB.DKPBonus.GiveRaidEnd)
-		CommDKP.ConfigTab2.RaidTimerContainer.EndRaidBonus:SetPoint("TOPLEFT", rBody, "TOPLEFT", W.PAD, -154);
+		CommDKP.ConfigTab2.RaidTimerContainer.EndRaidBonus:SetChecked(false)
+		CommDKP.ConfigTab2.RaidTimerContainer.EndRaidBonus:Hide()
 
-		CommDKP.ConfigTab2.RaidTimerContainer.EndRaidBonus:SetScript("OnClick", function(self)
-			if self:GetChecked() then
-				core.DB.DKPBonus.GiveRaidEnd = true;
-				PlaySound(808)
-			else
-				core.DB.DKPBonus.GiveRaidEnd = false;
-			end
-		end)
-		CommDKP.ConfigTab2.RaidTimerContainer.EndRaidBonus:SetScript("OnEnter", function(self)
-			GameTooltip:SetOwner(self, "ANCHOR_RIGHT");
-			GameTooltip:SetText(L["GIVEENDBONUS"], 0.25, 0.75, 0.90, 1, true);
-			GameTooltip:AddLine(L["GIVEENDBONUSTTDESC"], 1.0, 1.0, 1.0, true);
-			GameTooltip:Show();
-		end)
-		CommDKP.ConfigTab2.RaidTimerContainer.EndRaidBonus:SetScript("OnLeave", function(self)
-			GameTooltip:Hide()
-		end)
-
-		-- Include Standby Checkbox
 		CommDKP.ConfigTab2.RaidTimerContainer.StandbyInclude = W.CreateCheckbox(rBody, nil, L["INCLUDESTANDBY"]);
-		CommDKP.ConfigTab2.RaidTimerContainer.StandbyInclude:SetChecked(core.DB.DKPBonus.IncStandby)
-		CommDKP.ConfigTab2.RaidTimerContainer.StandbyInclude:SetPoint("TOPLEFT", rBody, "TOPLEFT", W.PAD, -178);
+		CommDKP.ConfigTab2.RaidTimerContainer.StandbyInclude:SetChecked(true)
+		CommDKP.ConfigTab2.RaidTimerContainer.StandbyInclude:Hide()
 
-		CommDKP.ConfigTab2.RaidTimerContainer.StandbyInclude:SetScript("OnClick", function(self)
-			if self:GetChecked() then
-				core.DB.DKPBonus.IncStandby = true;
-				PlaySound(808)
-			else
-				core.DB.DKPBonus.IncStandby = false;
-			end
-		end)
-		CommDKP.ConfigTab2.RaidTimerContainer.StandbyInclude:SetScript("OnEnter", function(self)
-			GameTooltip:SetOwner(self, "ANCHOR_RIGHT");
-			GameTooltip:SetText(L["INCLUDESTANDBY"], 0.25, 0.75, 0.90, 1, true);
-			GameTooltip:AddLine(L["INCLUDESTANDBYTTDESC"], 1.0, 1.0, 1.0, true);
-			GameTooltip:AddLine(L["INCLUDESTANDBYTTWARN"], 1.0, 0, 0, true);
-			GameTooltip:Show();
-		end)
-		CommDKP.ConfigTab2.RaidTimerContainer.StandbyInclude:SetScript("OnLeave", function(self)
-			GameTooltip:Hide()
-		end)
-
-		-- §12.2.12 warning note (replaces the red paragraph; full TIMERWARNING text, locale string untouched)
-		CommDKP.ConfigTab2.RaidTimerContainer.TimerWarning = W.CreateWarnNote(rBody, L["TIMERWARNING"])
+		-- §12.2.12 warning note (Touchin Tips locked rules reminder)
+		CommDKP.ConfigTab2.RaidTimerContainer.TimerWarning = W.CreateWarnNote(rBody,
+			"Only the Raid Leader distributes automatic Boss Kill DKP (+10) while the raid timer is active.")
 	    CommDKP.ConfigTab2.RaidTimerContainer.TimerWarning:SetPoint("BOTTOMLEFT", rBody, "BOTTOMLEFT", W.PAD, W.PAD);
 	    CommDKP.ConfigTab2.RaidTimerContainer.TimerWarning:SetPoint("BOTTOMRIGHT", rBody, "BOTTOMRIGHT", -W.PAD, W.PAD);
-	    CommDKP.ConfigTab2.RaidTimerContainer.TimerWarning:SetHeight(170)       -- refit once the text has a width (OnShow)
+	    CommDKP.ConfigTab2.RaidTimerContainer.TimerWarning:SetHeight(80)       -- refit once the text has a width (OnShow)
 	    CommDKP.ConfigTab2.RaidTimerContainer:HookScript("OnShow", function(self) self.TimerWarning:Fit() end)
 	    RaidTimerPopout_Create()
 

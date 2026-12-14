@@ -14,21 +14,11 @@ end
 CommDKP.RollsInvalid = RollsInvalid
 
 function CommDKP:ToggleDKPModesWindow()
-	if CommDKP:CanManage("settings.edit") then
-		if not core.ModesWindow then
-			core.ModesWindow =  CommDKP:DKPModesFrame_Create();
-
-			-- Populate Tabs
-			CommDKP:DKPModes_Main()
-			CommDKP:DKPModes_Misc()
-		end
-	 	core.ModesWindow:SetShown(not core.ModesWindow:IsShown())
-		if core.ModesWindow:IsShown() then CommDKP:FocusWindow(core.ModesWindow) end   -- UX §9.1.4: floater strata
-		if core.BiddingWindow then core.BiddingWindow:SetFrameLevel(6) end
-		if CommDKP.UIConfig then CommDKP.UIConfig:SetFrameLevel(2) end
-	else
-		CommDKP:Print(L["NOPERMISSION"])
+	if core.ModesWindow and core.ModesWindow.IsShown and core.ModesWindow:IsShown() then
+		core.ModesWindow:Hide()
 	end
+	CommDKP:Print("Touchin Tips DKP Rules (Locked): Open Bid (/raid) · First Bidder · 30s Timer / 15s Anti-Snipe · +10 Boss Kill DKP · 100% Bench/Standby · 20% Weekly Decay · Slot Minimums: 2H 35 · 1H/Trinket 25 · Head/Chest/Legs 20 · Rest 15 · Misc 10.")
+	CommDKP:Print("Non-DKP (/ttroll): JV 20-Man 2x SR + MS > OS (+1) · Onyxia MS > OS (+1) · 20s Roll Timer (SR & OS +0, open MS +1).")
 end
 
 -- UX §11.3.3: shows pane i and checks only its tab. Clicking the active tab is a no-op (single pane, no collapse).
@@ -44,13 +34,7 @@ end
 -- rebuilt on open, and its Roll boxes are written back to core.DB by OnHide/Broadcast). Never creates it (AC-27.12);
 -- never changes the selected tab.
 function CommDKP:RefreshModesWindow()
-	local f = core.ModesWindow
-	if not f then return false end
-	local S = CommDKP.SettingsStaging
-	if S then S:Rebase() end   -- AD-47 §5.2: repaint from the rebased working copy
-	if f.DKPModesMain and f.DKPModesMain.RefreshFromDB then f.DKPModesMain.RefreshFromDB() end
-	if f.DKPModesMisc and f.DKPModesMisc.RefreshFromDB then f.DKPModesMisc.RefreshFromDB() end
-	return true
+	return false
 end
 
 -- CDKP-036 (AD-42 §6.5): plain-text name of a Community Team context, for window captions.

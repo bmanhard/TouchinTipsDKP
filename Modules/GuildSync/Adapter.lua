@@ -530,6 +530,9 @@ local function ApplyOne(op)
 		return handler(CommDKP, obj)
 	end, geterrorhandler())
 	A.applying = false
+	if k == "SET_MODES" or k == "SET_MIN" or k == "SET_MAX" or k == "PRICE" or k == "PRICES" then
+		if CommDKP.EnforceLockedBaselines then pcall(CommDKP.EnforceLockedBaselines, CommDKP) end
+	end
 	if not ok and not reported[k] then
 		reported[k] = true
 		Trace("gsync: apply %s failed: %s", tostring(k), tostring(err))

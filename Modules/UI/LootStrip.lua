@@ -51,11 +51,7 @@ end
 -- Open the Looting Modes window (officers; same settings.edit gate as the slash command)
 ------------------------------------------------
 function LS.OpenModes()
-	if core.ModesWindow and core.ModesWindow:IsShown() then
-		CommDKP:FocusWindow(core.ModesWindow)
-	else
-		CommDKP:ToggleDKPModesWindow()
-	end
+	CommDKP:ToggleDKPModesWindow()
 end
 
 ------------------------------------------------
@@ -64,18 +60,14 @@ end
 local function Render(inst)
 	local strip, d = inst.strip, inst.d
 	if not (strip and d) then return end
-	local officer = inst.canEdit == true
-	local hot = officer and inst.hover == true
-	local pushed = hot and inst.pushed == true
 	local tier = inst.tier or 1
 
 	local rest = COL.bg1
 	if inst.kind == "teams" and CommDKP.Theme and CommDKP.Theme.Kit then
 		rest = CommDKP.Theme:Kit("prmBgCard", true) or COL.bg1
 	end
-	local fill = pushed and COL.bg4 or (hot and COL.bg3 or rest)
-	strip.Fill:SetColorTexture(unpack(fill))
-	CommDKP:SetPixelBorderColor(strip.Edges, hot and COL.trim or (officer and COL.line or COL.rule))
+	strip.Fill:SetColorTexture(unpack(rest))
+	CommDKP:SetPixelBorderColor(strip.Edges, COL.rule)
 	strip.Content:SetAlpha(d.stale and STALE_ALPHA or 1)
 
 	-- glyph (NOT dimmed: lives on GlyphHost)
@@ -90,13 +82,14 @@ local function Render(inst)
 	g:ClearAllPoints()
 	if tier == 5 then g:SetPoint("CENTER", strip, "CENTER", 0, 0) else g:SetPoint("LEFT", strip, "LEFT", 8, 0) end
 
+	strip.Chev:Hide()
 	if tier == 5 then
-		strip.Label:Hide(); strip.Chev:Hide()
+		strip.Label:Hide()
 		return
 	end
 
-	local body = hot and "ffffff" or (d.known and "F2E6CF" or "7E6F59")
-	local pre = hot and "E6D9BF" or "B9A789"
+	local body = d.known and "F2E6CF" or "7E6F59"
+	local pre = "B9A789"
 	local text
 	if tier == 1 then
 		text = "|cff" .. pre .. d.prefix .. "|r |cff" .. body .. d.full .. "|r"
@@ -107,13 +100,6 @@ local function Render(inst)
 	end
 	strip.Label:SetText(text)
 	strip.Label:Show()
-	if tier <= 2 and officer then
-		strip.Chev:Show()
-		local c = hot and COL.gold or COL.muted
-		strip.Chev:SetVertexColor(c[1], c[2], c[3], 1)
-	else
-		strip.Chev:Hide()
-	end
 end
 
 ------------------------------------------------
@@ -129,7 +115,6 @@ local function ShowTooltip(inst)
 	if d.wait then GameTooltip:AddLine(d.wait, 1, 1, 1, true) end
 	for _, fact in ipairs(d.facts or {}) do GameTooltip:AddLine(fact, 1, 1, 1, true) end
 	if d.stale then GameTooltip:AddLine(L.LOOTSTRIP_TT_STALE, 0.941, 0.635, 0.231, true) end
-	if d.click then GameTooltip:AddLine(L.LOOTSTRIP_TT_CLICK, 1, 0.82, 0, true) end
 	GameTooltip:Show()
 end
 
@@ -158,6 +143,7 @@ local function CreateStrip(host, baseLevel)
 	strip.Chev:SetSize(12, 12)
 	strip.Chev:SetPoint("RIGHT", strip, "RIGHT", -8, 0)
 	W.SetGlyph(strip.Chev, "chevright")
+	strip.Chev:Hide()
 
 	local gh = CreateFrame("Frame", nil, strip)
 	gh:SetAllPoints(strip)
@@ -188,18 +174,13 @@ local function CreateInstance(kind, host)
 	inst.strip = strip
 
 	strip:SetScript("OnEnter", function()
-		inst.hover = true
-		Render(inst)
 		ShowTooltip(inst)
 	end)
 	strip:SetScript("OnLeave", function()
-		inst.hover, inst.pushed = false, false
-		Render(inst)
 		if GameTooltip:IsOwned(strip) then GameTooltip:Hide() end
 		LS:Paint()                                   -- apply any tier change deferred while the tooltip was up
 	end)
-	strip:SetScript("OnMouseDown", function() if inst.canEdit then inst.pushed = true; Render(inst) end end)
-	strip:SetScript("OnMouseUp", function() if inst.pushed then inst.pushed = false; Render(inst) end end)
+	strip:SetScript("OnClick", nil)
 	if kind == "teams" and W.Surface then
 		-- Teams fill follows the Theme token prmBgCard (repainted on theme change)
 		W.Surface(strip, function() if inst.d then Render(inst) end end)
@@ -221,17 +202,16 @@ local function PaintInstance(inst, f, mode, geom, stale, waiting)
 	if not d then return end
 
 	local stripRight, _, avail = geom(f)
-	local officer = canEdit
-	local w1 = LS.TierWidth(MeasureWidth(strip, d.prefix .. " " .. d.full), officer)
-	local w2 = LS.TierWidth(MeasureWidth(strip, d.full), officer)
+	local w1 = LS.TierWidth(MeasureWidth(strip, d.prefix .. " " .. d.full), false)
+	local w2 = LS.TierWidth(MeasureWidth(strip, d.full), false)
 	local w3 = LS.TierWidth(MeasureWidth(strip, d.compact), false)
 	local tier, width, labelW = LS.PickTier(w1, w2, w3, avail)
 
 	-- keep the open tooltip's strip stable: skip a tier change while it is shown (UX §3.5)
 	if inst.tier and tier ~= inst.tier and GameTooltip and GameTooltip:IsOwned(strip) then return end
 
-	local key = table.concat({ tier, width, labelW or 0, d.title, d.compact, tostring(stale), tostring(canEdit), tostring(d.known) }, "\1")
-	inst.d, inst.canEdit, inst.stripRight = d, canEdit, stripRight
+	local key = table.concat({ tier, width, labelW or 0, d.title, d.compact, tostring(stale), tostring(d.known) }, "\1")
+	inst.d, inst.canEdit, inst.stripRight = d, false, stripRight
 	if key == inst.key then return end
 	inst.key, inst.tier = key, tier
 
@@ -244,11 +224,7 @@ local function PaintInstance(inst, f, mode, geom, stale, waiting)
 	strip:Show()
 	Render(inst)
 
-	if canEdit then
-		strip:SetScript("OnClick", LS.OpenModes)
-	else
-		strip:SetScript("OnClick", nil)             -- members: no click action; OnEnter/OnLeave kept
-	end
+	strip:SetScript("OnClick", nil)             -- read-only rule badge; OnEnter/OnLeave tooltip kept
 end
 
 local function GuildStale()

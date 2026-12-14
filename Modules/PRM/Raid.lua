@@ -234,25 +234,8 @@ function Raid:IsVerified(res)
 	return PRM.Store.B36(PRM.Store.H32(res.by)) == res.target:match("^[^.]+%.[^.]+%.([^.]+)$")   -- founder (A-U1)
 end
 
--- The Join offer for a team I am not an active member of, from its leading claim; nil unless that claim is verified
--- (non-member rule) and the team is not known to be dissolved.
 function Raid:JoinOffer(teamId)
-	if PRM.Store.readOnly or IsActiveMember(teamId) then return nil end
-	if PRM.Store:IsTeamReadOnly(teamId) then return nil end               -- AD-75 §4.2: no claim or offer
-	local team = PRM.Store:GetTeam(teamId)
-	if team and team.meta and team.meta.state == "dissolved" then return nil end
-	local mine = {}
-	for by, c in pairs(self.claims) do
-		if c.target == teamId then mine[by] = c end
-	end
-	local res = Raid.Resolve(mine, self.roster)
-	if not self:IsVerified(res) then
-		PRM:Trace("raid: unverified claim, no join prompt")
-		return nil
-	end
-	local info = self.claims[res.by]
-	local seen = self.seen[teamId] or {}
-	return { kind = "join", teamId = teamId, by = res.by, nm = info.nm or seen.nm, c = info.c or seen.c, n = info.n or seen.n }
+	return nil
 end
 
 -- The offer a new result calls for, or nil (AD-42 §2.5).
@@ -283,13 +266,10 @@ local function OfferFor(self, res)
 	return switch
 end
 
--- Hands a changed result to the toasts: what no longer applies is dropped, then the new offer (if any) is made.
+-- Suppressed: Community Teams join/switch/contested toast offers are disabled.
 function Raid:Offer(res)
 	local toasts = PRM.Toasts
-	if not toasts then return end
-	toasts:Prune(res)
-	local offer = OfferFor(self, res)
-	if offer then toasts:Offer(offer) end
+	if toasts and toasts.Prune then toasts:Prune(res) end
 end
 
 -- true | false, label. May automated credit go to ctx (nil: the execution context)?
@@ -883,19 +863,9 @@ local function Reset()
 	if PRM.Toasts then PRM.Toasts:Reset() end
 end
 
--- AD-42 §2.5: a Join that succeeds for the winning team is the player's consent to switch to it.
+-- Suppressed: Community Teams join listener no longer auto-switches or opens switch toasts.
 if PRM.Join and PRM.Join.listeners then
-	PRM.Join.listeners[function(event, teamId)
-		local res = Raid.result
-		if event ~= "ok" or not (IsInGroup() and res.state == "won" and res.target == teamId) then return end
-		heard[teamId] = nil                                          -- what was heard before I joined does not count
-		if not PRM:IsContextLocked() then
-			CommDKP:SetUIMode("PRM", { teamId = teamId, persist = true })
-		elseif PRM.Toasts then
-			PRM.Toasts:Offer({ kind = "switch", target = teamId, by = res.by })   -- held until the lock ends
-		end
-		Raid:SendWho(teamId)
-	end] = true
+	PRM.Join.listeners[function() end] = true
 end
 
 local function OnRoster()
