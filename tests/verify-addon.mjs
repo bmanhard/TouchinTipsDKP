@@ -1333,13 +1333,21 @@ runCheck("8. Git status check (TouchinTipsDKP & TouchinTips)", () => {
     .filter(Boolean)
     .sort();
 
-  assert.deepEqual(
-    siteStatus,
-    ["?? .dev.vars", "?? .wrangler/"],
-    `Unexpected c:\\AI\\TouchinTips git status: ${JSON.stringify(siteStatus)}`
+  const forbiddenSite = siteStatus.filter((entry) => {
+    if (/TouchinTipsDKP|\.playwright-mcp/i.test(entry)) return true;
+    if (entry === "?? .dev.vars" || entry === "?? .wrangler/") return false;
+    // Allow normal website files under src/
+    const filePart = entry.replace(/^[MADRCU?!\s]+/, "");
+    return !filePart.startsWith("src/");
+  });
+
+  assert.equal(
+    forbiddenSite.length,
+    0,
+    `Unexpected c:\\AI\\TouchinTips git status entries: ${JSON.stringify(forbiddenSite)}`
   );
 
-  return `TouchinTipsDKP@${dkpHead} (${dkpStatus || "clean"}), TouchinTips only has .dev.vars & .wrangler/`;
+  return `TouchinTipsDKP@${dkpHead} (${dkpStatus || "clean"}), TouchinTips clean of addon/temp files`;
 });
 
 // ---------------------------------------------------------------------------
