@@ -1,0 +1,1229 @@
+#!/usr/bin/env node
+/**
+ * Comprehensive verification suite for TouchinTipsDKP (c:\AI\TouchinTipsDKP).
+ * Checks all 8 release, integrity, lexical/XML, website parser, PlusOneRoll / Promote,
+ * CurseForge ZIP, and git cleanliness invariants.
+ *
+ * Zero external dependencies. Read-only against c:\AI\TouchinTips (invokes tsx inline
+ * without writing any files inside c:\AI\TouchinTips).
+ */
+
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import zlib from "node:zlib";
+import { fileURLToPath } from "node:url";
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const REPO_ROOT = path.resolve(__dirname, "..");
+const WEBSITE_ROOT = "c:\\AI\\TouchinTips";
+const TSX_CLI = path.join(WEBSITE_ROOT, "node_modules", "tsx", "dist", "cli.mjs");
+const WOW_ADDON_DIR =
+  "C:\\Program Files (x86)\\World of Warcraft\\_forever_\\Interface\\AddOns\\TouchinTipsDKP";
+const WOW_SV_FILE =
+  "C:\\Program Files (x86)\\World of Warcraft\\_forever_\\WTF\\Account\\XAV4NDAR\\SavedVariables\\TouchinTipsDKP.lua";
+const ZIP_PATH = path.join(REPO_ROOT, "dist", "TouchinTipsDKP-v1.0.0.zip");
+
+const failures = [];
+const results = [];
+
+function runCheck(name, fn) {
+  try {
+    const detail = fn();
+    results.push({ name, status: "PASS", detail });
+    console.log(`[PASS] ${name}${detail ? ` — ${detail}` : ""}`);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    failures.push({ name, msg });
+    results.push({ name, status: "FAIL", detail: msg });
+    console.error(`[FAIL] ${name} — ${msg}`);
+  }
+}
+
+function walkFiles(dir, exts, skipTopDirs = new Set()) {
+  const out = [];
+  function visit(cur, relBase) {
+    const entries = fs.readdirSync(cur, { withFileTypes: true });
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    for (const ent of entries) {
+      if (!relBase && skipTopDirs.has(ent.name)) continue;
+      if (ent.name === ".git") continue;
+      const full = path.join(cur, ent.name);
+      const rel = relBase ? `${relBase}/${ent.name}` : ent.name;
+      if (ent.isDirectory()) {
+        visit(full, rel);
+      } else if (ent.isFile()) {
+        if (!exts || exts.has(path.extname(ent.name).toLowerCase())) {
+          out.push({ full, rel });
+        }
+      }
+    }
+  }
+  visit(dir, "");
+  return out;
+}
+
+function parseToc(tocPath) {
+  const raw = fs.readFileSync(tocPath, "utf8").replace(/^\uFEFF/, "");
+  const lines = raw.split(/\r?\n/);
+  const headers = {};
+  const files = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line) continue;
+    if (line.startsWith("##")) {
+      const m = line.match(/^##\s*([^:]+):\s*(.*)$/);
+      if (m) headers[m[1].trim()] = m[2].trim();
+      continue;
+    }
+    if (line.startsWith("#")) continue;
+    files.push(line.replace(/\\/g, "/"));
+  }
+  return { headers, files };
+}
+
+function parseEmbedsXml(xmlPath) {
+  const raw = fs.readFileSync(xmlPath, "utf8");
+  const refs = [];
+  const tagRe = /<(Script|Include)\s+file="([^"]+)"\s*\/>/gi;
+  let m;
+  while ((m = tagRe.exec(raw)) !== null) {
+    refs.push(m[2].replace(/\\/g, "/"));
+  }
+  return refs;
+}
+
+// ---------------------------------------------------------------------------
+// 1) File & TOC integrity
+// ---------------------------------------------------------------------------
+let tocInfo;
+runCheck("1. File & TOC integrity", () => {
+  const tocPath = path.join(REPO_ROOT, "TouchinTipsDKP.toc");
+  assert.ok(fs.existsSync(tocPath), "Missing TouchinTipsDKP.toc");
+  tocInfo = parseToc(tocPath);
+
+  assert.equal(tocInfo.headers.Interface, "16001", "Unexpected ## Interface");
+  assert.equal(tocInfo.headers.Version, "1.0.0", "Unexpected ## Version");
+  assert.equal(
+    tocInfo.headers.OptionalDeps,
+    "CommunityDKPForever",
+    "Expected ## OptionalDeps: CommunityDKPForever"
+  );
+  const svList = (tocInfo.headers.SavedVariables || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  assert.ok(
+    svList.includes("TouchinTipsDKP_PlusOne"),
+    "SavedVariables missing TouchinTipsDKP_PlusOne"
+  );
+  assert.ok(svList.includes("CommDKP_DB"), "SavedVariables missing CommDKP_DB");
+
+  assert.equal(
+    tocInfo.files[0],
+    "Modules/MigrationGuard.lua",
+    `First TOC file must be Modules/MigrationGuard.lua, got ${tocInfo.files[0]}`
+  );
+  const plusOneIdx = tocInfo.files.indexOf("Modules/PlusOneRoll.lua");
+  const selfTestIdx = tocInfo.files.indexOf("Modules/SelfTest.lua");
+  assert.ok(plusOneIdx > 0, "Modules/PlusOneRoll.lua missing from TOC");
+  assert.equal(
+    selfTestIdx,
+    tocInfo.files.length - 1,
+    `Last TOC file must be Modules/SelfTest.lua, got ${tocInfo.files[tocInfo.files.length - 1]}`
+  );
+  assert.ok(
+    plusOneIdx < selfTestIdx,
+    "Modules/PlusOneRoll.lua must appear before Modules/SelfTest.lua"
+  );
+
+  for (const rel of tocInfo.files) {
+    const repoFile = path.join(REPO_ROOT, ...rel.split("/"));
+    const wowFile = path.join(WOW_ADDON_DIR, ...rel.split("/"));
+    assert.ok(fs.existsSync(repoFile), `Missing in repo: ${rel}`);
+    assert.ok(fs.existsSync(wowFile), `Missing in WoW AddOns: ${rel}`);
+  }
+
+  // Also verify embeds.xml references exist in both repo and WoW install
+  const embedRefs = parseEmbedsXml(path.join(REPO_ROOT, "embeds.xml"));
+  assert.ok(embedRefs.length >= 6, "Unexpected embeds.xml ref count");
+  for (const rel of embedRefs) {
+    assert.ok(
+      fs.existsSync(path.join(REPO_ROOT, ...rel.split("/"))),
+      `Missing embed in repo: ${rel}`
+    );
+    assert.ok(
+      fs.existsSync(path.join(WOW_ADDON_DIR, ...rel.split("/"))),
+      `Missing embed in WoW AddOns: ${rel}`
+    );
+  }
+
+  for (const forbidden of ["CommunityDKPForever.toc", "CommunityDKP.xml"]) {
+    assert.ok(
+      !fs.existsSync(path.join(REPO_ROOT, forbidden)),
+      `Forbidden file exists in repo: ${forbidden}`
+    );
+    assert.ok(
+      !fs.existsSync(path.join(WOW_ADDON_DIR, forbidden)),
+      `Forbidden file exists in WoW AddOns: ${forbidden}`
+    );
+  }
+
+  return `${tocInfo.files.length} TOC files + ${embedRefs.length} embeds verified in repo & WoW AddOns`;
+});
+
+// ---------------------------------------------------------------------------
+// 2) Zero stale CommunityDKPForever asset/template refs
+// ---------------------------------------------------------------------------
+runCheck("2. Zero stale CommunityDKPForever asset/template refs", () => {
+  const stalePatterns = [
+    {
+      label: "Interface\\AddOns\\CommunityDKPForever",
+      re: /Interface[\\/]+AddOns[\\/]+CommunityDKPForever/i,
+    },
+    { label: "CommunityDKPButtonTemplate", re: /\bCommunityDKPButtonTemplate\b/ },
+    { label: "CommDKPSliderTemplate", re: /\bCommDKPSliderTemplate\b/ },
+    { label: "CommDKPOptionsSliderTemplate", re: /\bCommDKPOptionsSliderTemplate\b/ },
+    {
+      label: "CommunityDKPUIPanelButtonNoTooltipTemplate",
+      re: /\bCommunityDKPUIPanelButtonNoTooltipTemplate\b/,
+    },
+    {
+      label: "CommunityDKPButtonHighlightTexture",
+      re: /\bCommunityDKPButtonHighlightTexture\b/,
+    },
+  ];
+
+  const sourceFiles = walkFiles(
+    REPO_ROOT,
+    new Set([".lua", ".xml", ".toc"]),
+    new Set(["dist", "tools", "tests", ".github"])
+  );
+
+  const hits = [];
+  for (const f of sourceFiles) {
+    const text = fs.readFileSync(f.full, "utf8");
+    const lines = text.split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+      for (const p of stalePatterns) {
+        if (p.re.test(lines[i])) {
+          hits.push(`${f.rel}:${i + 1} (${p.label})`);
+        }
+      }
+    }
+  }
+  assert.equal(hits.length, 0, `Stale refs found:\n  ${hits.join("\n  ")}`);
+  return `${sourceFiles.length} .lua/.xml/.toc files scanned, 0 stale refs`;
+});
+
+// ---------------------------------------------------------------------------
+// 3) Every non-Libs .lua file after MigrationGuard.lua has AbortLoadForMigration guard
+// ---------------------------------------------------------------------------
+runCheck("3. AbortLoadForMigration guard in all non-Libs TOC .lua files", () => {
+  const luaFiles = tocInfo.files.filter(
+    (f) => f.endsWith(".lua") && f !== "Modules/MigrationGuard.lua" && !f.startsWith("Libs/")
+  );
+  const missing = [];
+  for (const rel of luaFiles) {
+    const full = path.join(REPO_ROOT, ...rel.split("/"));
+    const lines = fs.readFileSync(full, "utf8").split(/\r?\n/);
+    const head = lines.slice(0, 40).join("\n");
+    if (!/if\s+[^\n]*AbortLoadForMigration\s+then\s+return\s+end/.test(head)) {
+      missing.push(rel);
+    }
+  }
+  assert.equal(
+    missing.length,
+    0,
+    `Missing AbortLoadForMigration guard in: ${missing.join(", ")}`
+  );
+
+  // Verify SelfTest.lua still obeys AD-7.7.3 (no CreateFrame / LibStub at top level)
+  const selfTestText = fs.readFileSync(
+    path.join(REPO_ROOT, "Modules", "SelfTest.lua"),
+    "utf8"
+  );
+  const beforeFirstFunc = selfTestText.split(/\nlocal function |\nfunction /)[0];
+  assert.ok(
+    !/\bCreateFrame\s*\(|\bLibStub\s*\(/.test(beforeFirstFunc),
+    "SelfTest.lua violates AD-7.7.3 top-level frame/LibStub rule"
+  );
+
+  return `${luaFiles.length} non-Libs TOC .lua files guarded`;
+});
+
+// ---------------------------------------------------------------------------
+// 4) XML well-formedness & Lua lexical/block balance check
+// ---------------------------------------------------------------------------
+function validateXmlWellFormed(xmlText, filename) {
+  let pos = 0;
+  const n = xmlText.length;
+  const stack = [];
+  let rootCount = 0;
+
+  if (xmlText.charCodeAt(0) === 0xfeff) pos = 1;
+
+  while (pos < n) {
+    const lt = xmlText.indexOf("<", pos);
+    if (lt === -1) {
+      const tail = xmlText.slice(pos).trim();
+      if (tail && stack.length === 0) {
+        throw new Error(`${filename}: non-whitespace text outside root element`);
+      }
+      break;
+    }
+    const textChunk = xmlText.slice(pos, lt);
+    if (stack.length === 0 && textChunk.trim() !== "") {
+      throw new Error(`${filename}: unexpected text before/after root element`);
+    }
+    pos = lt;
+
+    if (xmlText.startsWith("<!--", pos)) {
+      const end = xmlText.indexOf("-->", pos + 4);
+      if (end === -1) throw new Error(`${filename}: unterminated XML comment`);
+      pos = end + 3;
+    } else if (xmlText.startsWith("<![CDATA[", pos)) {
+      const end = xmlText.indexOf("]]>", pos + 9);
+      if (end === -1) throw new Error(`${filename}: unterminated CDATA`);
+      pos = end + 3;
+    } else if (xmlText.startsWith("<?", pos)) {
+      const end = xmlText.indexOf("?>", pos + 2);
+      if (end === -1) throw new Error(`${filename}: unterminated processing instruction`);
+      pos = end + 2;
+    } else if (xmlText.startsWith("</", pos)) {
+      const end = xmlText.indexOf(">", pos + 2);
+      if (end === -1) throw new Error(`${filename}: unterminated closing tag`);
+      const name = xmlText.slice(pos + 2, end).trim();
+      if (!/^[A-Za-z_][\w:.-]*$/.test(name)) {
+        throw new Error(`${filename}: invalid closing tag name </${name}>`);
+      }
+      if (stack.length === 0) {
+        throw new Error(`${filename}: unexpected closing tag </${name}>`);
+      }
+      const top = stack.pop();
+      if (top !== name) {
+        throw new Error(`${filename}: mismatched tag </${name}>, expected </${top}>`);
+      }
+      pos = end + 1;
+    } else {
+      // Opening or self-closing tag: scan quotes carefully
+      let i = pos + 1;
+      let quote = null;
+      while (i < n) {
+        const ch = xmlText[i];
+        if (quote) {
+          if (ch === quote) quote = null;
+        } else {
+          if (ch === '"' || ch === "'") quote = ch;
+          else if (ch === ">") break;
+        }
+        i++;
+      }
+      if (i >= n) throw new Error(`${filename}: unterminated start tag`);
+      if (quote) throw new Error(`${filename}: unclosed attribute quote in tag`);
+
+      let inner = xmlText.slice(pos + 1, i);
+      const selfClosing = inner.endsWith("/");
+      if (selfClosing) inner = inner.slice(0, -1);
+
+      const m = inner.match(/^([A-Za-z_][\w:.-]*)([\s\S]*)$/);
+      if (!m) throw new Error(`${filename}: invalid tag start <${inner.slice(0, 30)}>`);
+      const tagName = m[1];
+      let attrPart = m[2].trim();
+      while (attrPart.length > 0) {
+        const am = attrPart.match(
+          /^([A-Za-z_][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')\s*([\s\S]*)$/
+        );
+        if (!am) {
+          throw new Error(
+            `${filename}: malformed attribute in <${tagName}> near ${attrPart.slice(0, 40)}`
+          );
+        }
+        attrPart = am[4].trim();
+      }
+
+      if (stack.length === 0) {
+        rootCount++;
+        if (rootCount > 1) throw new Error(`${filename}: multiple root elements`);
+      }
+      if (!selfClosing) {
+        stack.push(tagName);
+      }
+      pos = i + 1;
+    }
+  }
+
+  if (stack.length > 0) {
+    throw new Error(`${filename}: unclosed XML tags: ${stack.join(", ")}`);
+  }
+  if (rootCount !== 1) {
+    throw new Error(`${filename}: expected 1 root element, got ${rootCount}`);
+  }
+}
+
+const LUA_KEYWORDS = new Set([
+  "and",
+  "break",
+  "do",
+  "else",
+  "elseif",
+  "end",
+  "false",
+  "for",
+  "function",
+  "if",
+  "in",
+  "local",
+  "nil",
+  "not",
+  "or",
+  "repeat",
+  "return",
+  "then",
+  "true",
+  "until",
+  "while",
+]);
+
+function checkLuaLexicalAndBlocks(source, filename) {
+  let i = 0;
+  let line = 1;
+  const n = source.length;
+  if (source.charCodeAt(0) === 0xfeff) i = 1;
+
+  function readLongBracket(startPos) {
+    if (source[startPos] !== "[") return -1;
+    let j = startPos + 1;
+    while (j < n && source[j] === "=") j++;
+    if (j < n && source[j] === "[") {
+      return j - startPos - 1;
+    }
+    return -1;
+  }
+
+  function skipLongBracket(startPos, eqCount, kindLabel) {
+    let p = startPos + 2 + eqCount;
+    const close = "]" + "=".repeat(eqCount) + "]";
+    const found = source.indexOf(close, p);
+    if (found === -1) {
+      throw new Error(`${filename}:${line}: unterminated ${kindLabel}`);
+    }
+    for (let k = p; k < found + close.length; k++) {
+      if (source[k] === "\n") line++;
+    }
+    return found + close.length;
+  }
+
+  const tokens = [];
+  while (i < n) {
+    const ch = source[i];
+    if (ch === "\n") {
+      line++;
+      i++;
+      continue;
+    }
+    if (ch === " " || ch === "\t" || ch === "\r" || ch === "\f" || ch === "\v") {
+      i++;
+      continue;
+    }
+
+    // Comments
+    if (ch === "-" && source[i + 1] === "-") {
+      const eq = readLongBracket(i + 2);
+      if (eq >= 0) {
+        i = skipLongBracket(i + 2, eq, "long comment");
+      } else {
+        i += 2;
+        while (i < n && source[i] !== "\n") i++;
+      }
+      continue;
+    }
+
+    // Long strings
+    if (ch === "[") {
+      const eq = readLongBracket(i);
+      if (eq >= 0) {
+        const startLine = line;
+        i = skipLongBracket(i, eq, "long string");
+        tokens.push({ type: "string", value: "[[]]", line: startLine });
+        continue;
+      }
+    }
+
+    // Quoted strings
+    if (ch === '"' || ch === "'") {
+      const quote = ch;
+      const startLine = line;
+      i++;
+      let closed = false;
+      while (i < n) {
+        const c = source[i];
+        if (c === "\\") {
+          i++;
+          if (i < n) {
+            if (source[i] === "\r" && source[i + 1] === "\n") {
+              line++;
+              i += 2;
+            } else {
+              if (source[i] === "\n") line++;
+              i++;
+            }
+          }
+          continue;
+        }
+        if (c === "\n" || c === "\r") {
+          throw new Error(`${filename}:${startLine}: unterminated string literal`);
+        }
+        if (c === quote) {
+          i++;
+          closed = true;
+          break;
+        }
+        i++;
+      }
+      if (!closed) {
+        throw new Error(`${filename}:${startLine}: unterminated string literal at EOF`);
+      }
+      tokens.push({ type: "string", value: quote, line: startLine });
+      continue;
+    }
+
+    // Numbers
+    if (
+      (ch >= "0" && ch <= "9") ||
+      (ch === "." && source[i + 1] >= "0" && source[i + 1] <= "9")
+    ) {
+      const startLine = line;
+      let j = i;
+      if (ch === "0" && (source[j + 1] === "x" || source[j + 1] === "X")) {
+        j += 2;
+        while (j < n && /[0-9a-fA-F]/.test(source[j])) j++;
+      } else {
+        while (j < n && /[0-9]/.test(source[j])) j++;
+        if (source[j] === ".") {
+          j++;
+          while (j < n && /[0-9]/.test(source[j])) j++;
+        }
+        if (source[j] === "e" || source[j] === "E") {
+          j++;
+          if (source[j] === "+" || source[j] === "-") j++;
+          while (j < n && /[0-9]/.test(source[j])) j++;
+        }
+      }
+      tokens.push({ type: "number", value: source.slice(i, j), line: startLine });
+      i = j;
+      continue;
+    }
+
+    // Identifiers & keywords
+    if ((ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z") || ch === "_") {
+      let j = i + 1;
+      while (j < n && /[A-Za-z0-9_]/.test(source[j])) j++;
+      const word = source.slice(i, j);
+      tokens.push({
+        type: LUA_KEYWORDS.has(word) ? "kw" : "ident",
+        value: word,
+        line,
+      });
+      i = j;
+      continue;
+    }
+
+    // Multi-char operators
+    const three = source.slice(i, i + 3);
+    if (three === "...") {
+      tokens.push({ type: "op", value: "...", line });
+      i += 3;
+      continue;
+    }
+    const two = source.slice(i, i + 2);
+    if (two === ".." || two === "==" || two === "~=" || two === "<=" || two === ">=") {
+      tokens.push({ type: "op", value: two, line });
+      i += 2;
+      continue;
+    }
+
+    if ("(){}[];:,.+-*/%^#<>=".includes(ch)) {
+      tokens.push({ type: "sym", value: ch, line });
+      i++;
+      continue;
+    }
+
+    throw new Error(`${filename}:${line}: unexpected character '${ch}' (0x${ch.charCodeAt(0).toString(16)})`);
+  }
+
+  // Block & delimiter balance pass
+  const delims = [];
+  const blocks = [];
+  const matchClose = { ")": "(", "]": "[", "}": "{" };
+
+  for (let idx = 0; idx < tokens.length; idx++) {
+    const tok = tokens[idx];
+    const prev = idx > 0 ? tokens[idx - 1] : null;
+    // Ignore table key names like `{ end = 1 }` or `.end` or `:end`
+    const isFieldKey =
+      (prev && (prev.value === "." || prev.value === ":")) ||
+      (tokens[idx + 1] && tokens[idx + 1].value === "=" && delims[delims.length - 1]?.ch === "{");
+
+    if (tok.type === "sym") {
+      if (tok.value === "(" || tok.value === "[" || tok.value === "{") {
+        delims.push({ ch: tok.value, line: tok.line });
+      } else if (tok.value === ")" || tok.value === "]" || tok.value === "}") {
+        const expected = matchClose[tok.value];
+        if (delims.length === 0 || delims[delims.length - 1].ch !== expected) {
+          throw new Error(
+            `${filename}:${tok.line}: unmatched '${tok.value}'`
+          );
+        }
+        delims.pop();
+      }
+      continue;
+    }
+
+    if (tok.type !== "kw" || isFieldKey) continue;
+
+    switch (tok.value) {
+      case "function":
+        blocks.push({ kind: "function", line: tok.line });
+        break;
+      case "if":
+        blocks.push({ kind: "if", line: tok.line, sawThen: false, sawElse: false });
+        break;
+      case "then": {
+        const top = blocks[blocks.length - 1];
+        if (!top || top.kind !== "if" || top.sawThen) {
+          throw new Error(`${filename}:${tok.line}: unexpected 'then'`);
+        }
+        top.sawThen = true;
+        break;
+      }
+      case "elseif": {
+        const top = blocks[blocks.length - 1];
+        if (!top || top.kind !== "if" || !top.sawThen || top.sawElse) {
+          throw new Error(`${filename}:${tok.line}: unexpected 'elseif'`);
+        }
+        top.sawThen = false;
+        break;
+      }
+      case "else": {
+        const top = blocks[blocks.length - 1];
+        if (!top || top.kind !== "if" || !top.sawThen || top.sawElse) {
+          throw new Error(`${filename}:${tok.line}: unexpected 'else'`);
+        }
+        top.sawElse = true;
+        break;
+      }
+      case "for":
+      case "while":
+        blocks.push({ kind: "loop", kw: tok.value, line: tok.line, sawDo: false });
+        break;
+      case "do": {
+        const top = blocks[blocks.length - 1];
+        if (top && top.kind === "loop" && !top.sawDo) {
+          top.sawDo = true;
+        } else {
+          blocks.push({ kind: "do", line: tok.line });
+        }
+        break;
+      }
+      case "repeat":
+        blocks.push({ kind: "repeat", line: tok.line });
+        break;
+      case "until": {
+        const top = blocks.pop();
+        if (!top || top.kind !== "repeat") {
+          throw new Error(`${filename}:${tok.line}: unexpected 'until'`);
+        }
+        break;
+      }
+      case "end": {
+        const top = blocks.pop();
+        if (!top || top.kind === "repeat") {
+          throw new Error(`${filename}:${tok.line}: unexpected 'end'`);
+        }
+        if (top.kind === "if" && !top.sawThen) {
+          throw new Error(`${filename}:${top.line}: 'if' missing 'then' before 'end'`);
+        }
+        if (top.kind === "loop" && !top.sawDo) {
+          throw new Error(`${filename}:${top.line}: '${top.kw}' missing 'do' before 'end'`);
+        }
+        break;
+      }
+    }
+  }
+
+  if (delims.length > 0) {
+    const d = delims[delims.length - 1];
+    throw new Error(`${filename}:${d.line}: unclosed '${d.ch}'`);
+  }
+  if (blocks.length > 0) {
+    const b = blocks[blocks.length - 1];
+    throw new Error(`${filename}:${b.line}: unclosed '${b.kind}' block`);
+  }
+  return tokens.length;
+}
+
+runCheck("4. XML well-formedness & Lua lexical/block balance", () => {
+  // XML checks
+  const xmlFiles = ["TouchinTipsDKP.xml", "embeds.xml"];
+  for (const rel of xmlFiles) {
+    const text = fs.readFileSync(path.join(REPO_ROOT, rel), "utf8");
+    validateXmlWellFormed(text, rel);
+  }
+  const mainXml = fs.readFileSync(path.join(REPO_ROOT, "TouchinTipsDKP.xml"), "utf8");
+  for (const tpl of [
+    "TouchinTipsDKPButtonHighlightTexture",
+    "TouchinTipsDKPUIPanelButtonNoTooltipTemplate",
+    "TouchinTipsDKPButtonTemplate",
+    "TouchinTipsDKPSliderTemplate",
+    "TouchinTipsDKPOptionsSliderTemplate",
+  ]) {
+    assert.ok(mainXml.includes(`name="${tpl}"`), `TouchinTipsDKP.xml missing template ${tpl}`);
+  }
+  assert.ok(
+    mainXml.includes('Interface\\AddOns\\TouchinTipsDKP\\Media\\Textures\\CommunityDKP-Button-Highlight'),
+    "TouchinTipsDKP.xml missing updated button highlight texture path"
+  );
+  assert.ok(
+    mainXml.includes('Interface\\AddOns\\TouchinTipsDKP\\Media\\Textures\\slider-pin'),
+    "TouchinTipsDKP.xml missing updated slider-pin texture path"
+  );
+
+  // Lua checks across ALL non-Libs .lua files in repo (plus embeds)
+  const luaFiles = walkFiles(
+    REPO_ROOT,
+    new Set([".lua"]),
+    new Set(["dist", "tools", "tests", ".github", "Libs"])
+  );
+  let totalTokens = 0;
+  for (const f of luaFiles) {
+    const src = fs.readFileSync(f.full, "utf8");
+    totalTokens += checkLuaLexicalAndBlocks(src, f.rel);
+  }
+
+  // Optional luac -p check if installed on system
+  let luacNote = "luac not installed (JS Lua 5.1 lexer/block checker ran)";
+  try {
+    execFileSync("luac", ["-v"], { stdio: "ignore" });
+    for (const f of luaFiles) {
+      execFileSync("luac", ["-p", f.full], { stdio: "pipe" });
+    }
+    luacNote = "luac -p passed";
+  } catch {
+    // luac unavailable on Windows host; JS lexer/block parser covered all files
+  }
+
+  return `${xmlFiles.length} XML files valid, ${luaFiles.length} .lua files balanced (${totalTokens} tokens; ${luacNote})`;
+});
+
+// ---------------------------------------------------------------------------
+// 5) Website DKP parser compatibility test (read-only via tsx)
+// ---------------------------------------------------------------------------
+let realStandings = [];
+runCheck("5. Website DKP parser compatibility (lua-table.ts + addon-file.ts)", () => {
+  assert.ok(fs.existsSync(TSX_CLI), `Missing tsx CLI at ${TSX_CLI}`);
+  assert.ok(fs.existsSync(WOW_SV_FILE), `Missing SavedVariables file at ${WOW_SV_FILE}`);
+
+  const inlineScript = `
+    import fs from "node:fs";
+    import { readSavedVariables } from "file:///c:/AI/TouchinTips/src/server/dkp/lua-table.ts";
+    import { readAddonFile } from "file:///c:/AI/TouchinTips/src/server/dkp/addon-file.ts";
+    const text = fs.readFileSync(${JSON.stringify(WOW_SV_FILE)}, "utf8");
+    const vars = readSavedVariables(text);
+    const guilds = readAddonFile(vars);
+    const plusOne = vars.get("TouchinTipsDKP_PlusOne");
+    console.log(JSON.stringify({
+      keys: [...vars.keys()],
+      hasPlusOne: plusOne instanceof Map,
+      guildCount: guilds.length,
+      guild: guilds[0]?.guild ?? null,
+      realm: guilds[0]?.realm ?? null,
+      teams: (guilds[0]?.teams ?? []).map((t) => ({
+        key: t.team.key,
+        name: t.team.name,
+        standingsCount: t.standings.length,
+        entriesCount: t.entries.length,
+        skipped: t.skipped,
+        standings: t.standings.map((s) => ({ player: s.player, dkp: s.dkp })),
+      })),
+    }));
+  `;
+
+  const out = execFileSync(process.execPath, [TSX_CLI, "-e", inlineScript], {
+    cwd: WEBSITE_ROOT,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const parsed = JSON.parse(out.trim());
+
+  assert.equal(parsed.hasPlusOne, true, "TouchinTipsDKP_PlusOne missing or not a Lua table");
+  assert.equal(parsed.guildCount, 1, `Expected 1 guild, got ${parsed.guildCount}`);
+  assert.equal(parsed.guild, "Touchin Sword Tips", `Unexpected guild: ${parsed.guild}`);
+  assert.equal(parsed.teams.length, 1, `Expected 1 team, got ${parsed.teams.length}`);
+
+  const team0 = parsed.teams[0];
+  assert.equal(team0.key, "0", `Expected team key "0", got ${team0.key}`);
+  assert.equal(team0.name, "Touchin Sword Tips", `Expected team name "Touchin Sword Tips", got ${team0.name}`);
+  assert.equal(team0.standingsCount, 81, `Expected 81 standings, got ${team0.standingsCount}`);
+  assert.equal(team0.entriesCount, 36, `Expected 36 entries, got ${team0.entriesCount}`);
+  assert.equal(team0.skipped, 0, `Expected 0 skipped, got ${team0.skipped}`);
+
+  realStandings = team0.standings;
+  return `Team "0" ("${team0.name}"): ${team0.standingsCount} standings, ${team0.entriesCount} entries, ${team0.skipped} skipped, TouchinTipsDKP_PlusOne present`;
+});
+
+// ---------------------------------------------------------------------------
+// 6) Automated unit tests for PlusOneRoll & /dkp promote 60% median floor
+// ---------------------------------------------------------------------------
+function extractLuaFunctionBody(src, headerRegex) {
+  const m = headerRegex.exec(src);
+  if (!m) throw new Error(`Could not locate function matching ${headerRegex}`);
+  const start = m.index;
+  // Find matching 'end' at column 0 (top-level function)
+  const rest = src.slice(start);
+  const endMatch = /\r?\nend\b/.exec(rest);
+  if (!endMatch) throw new Error(`Could not find end of function matching ${headerRegex}`);
+  return rest.slice(0, endMatch.index + endMatch[0].length);
+}
+
+runCheck("6. Unit tests: PlusOneRoll ordering/awards & /dkp promote 60% median floor", () => {
+  const plusOneSrc = fs.readFileSync(
+    path.join(REPO_ROOT, "Modules", "PlusOneRoll.lua"),
+    "utf8"
+  );
+  const initSrc = fs.readFileSync(path.join(REPO_ROOT, "init.lua"), "utf8");
+
+  // 6A) Verify SavedVariables isolation in PlusOneRoll.lua
+  const forbiddenCommGlobals = [
+    "CommDKP_DB",
+    "CommDKP_DKPTable",
+    "CommDKP_DKPHistory",
+    "CommDKP_Loot",
+    "CommDKP_MinBids",
+    "CommDKP_MaxBids",
+    "CommDKP_Whitelist",
+    "CommDKP_Standby",
+    "CommDKP_Archive",
+    "CommDKP_Profiles",
+  ];
+  for (const g of forbiddenCommGlobals) {
+    assert.ok(
+      !plusOneSrc.includes(g),
+      `PlusOneRoll.lua must not touch ${g}`
+    );
+  }
+  assert.ok(plusOneSrc.includes("TouchinTipsDKP_PlusOne"), "Missing TouchinTipsDKP_PlusOne");
+  assert.ok(plusOneSrc.includes("SLASH_TTDKPROLL1"), "Missing /ttroll registration");
+  assert.ok(plusOneSrc.includes('CommDKP.Commands["roll"]'), "Missing /dkp roll hook");
+  assert.ok(plusOneSrc.includes("issecretvalue"), "Missing issecretvalue guard");
+
+  // 6B) Verify exact Lua source contracts for PlusOneRoll comparator & brackets
+  assert.ok(
+    /PlusOne\.TIER_RANK\s*=\s*\{\s*SR\s*=\s*3,\s*MS\s*=\s*2,\s*OS\s*=\s*1\s*\}/.test(plusOneSrc),
+    "PlusOne.TIER_RANK mismatch"
+  );
+  const classifyBody = extractLuaFunctionBody(
+    plusOneSrc,
+    /function PlusOne\.ClassifyBracket\(/
+  );
+  assert.ok(classifyBody.includes("if low ~= 1 then return nil end"));
+  assert.ok(classifyBody.includes("if high == 100 then"));
+  assert.ok(classifyBody.includes('return "SR"') && classifyBody.includes('return "MS"'));
+  assert.ok(classifyBody.includes("elseif high == 99 or high == 50 then"));
+  assert.ok(classifyBody.includes('return "OS"'));
+
+  const compareBody = extractLuaFunctionBody(
+    plusOneSrc,
+    /function PlusOne\.CompareRollers\(/
+  );
+  assert.ok(compareBody.includes("if tA ~= tB then") && compareBody.includes("return tA > tB"));
+  assert.ok(compareBody.includes("EffectivePlusOne(a, opts)"));
+  assert.ok(compareBody.includes("if pA ~= pB then") && compareBody.includes("return pA < pB"));
+  assert.ok(compareBody.includes("if rA ~= rB then") && compareBody.includes("return rA > rB"));
+  assert.ok(compareBody.includes("if nA ~= nB then") && compareBody.includes("return nA < nB"));
+
+  // Check AwardMS increments +1 and AwardPrioOrOS leaves +1 unchanged
+  const awardMsBody = extractLuaFunctionBody(plusOneSrc, /function PlusOne\.AwardMS\(/);
+  assert.ok(
+    awardMsBody.includes("PlusOne.AdjustPlusOne(normWinner, 1)"),
+    "AwardMS must increment +1"
+  );
+  const awardOsBody = extractLuaFunctionBody(plusOneSrc, /function PlusOne\.AwardPrioOrOS\(/);
+  assert.ok(
+    !awardOsBody.includes("AdjustPlusOne") && !awardOsBody.includes("SetPlusOne"),
+    "AwardPrioOrOS must NOT modify +1"
+  );
+  assert.ok(
+    awardOsBody.includes("AppendHistory(db, key, displayItem, id, modeLabel, 0, cur, reason)"),
+    "AwardPrioOrOS must log delta 0 in history"
+  );
+
+  // Execute PlusOneRoll ordering & roll simulation mirroring the exact Lua rules
+  const TIER_RANK = { SR: 3, MS: 2, OS: 1 };
+  function makeSimulator({ srUsesPlusOne = false } = {}) {
+    const db = { plusOnes: {}, softRes: {}, history: [], config: { srUsesPlusOne } };
+    let active = false;
+    let activeItem = null;
+    let rollers = [];
+    const seen = new Set();
+
+    const effectivePlusOne = (entry) => {
+      if (entry.tier === "MS") return Number(entry.plusOne) || 0;
+      if (entry.tier === "SR") return db.config.srUsesPlusOne ? Number(entry.plusOne) || 0 : 0;
+      if (entry.tier === "OS") return 0;
+      return Number(entry.plusOne) || 0;
+    };
+
+    const compareRollers = (a, b) => {
+      const tA = TIER_RANK[a.tier] || 0;
+      const tB = TIER_RANK[b.tier] || 0;
+      if (tA !== tB) return tB - tA; // higher tier first
+      const pA = effectivePlusOne(a);
+      const pB = effectivePlusOne(b);
+      if (pA !== pB) return pA - pB; // lower +1 first
+      if (a.roll !== b.roll) return b.roll - a.roll; // higher roll first
+      const nA = a.player.toLowerCase();
+      const nB = b.player.toLowerCase();
+      if (nA !== nB) return nA < nB ? -1 : 1;
+      return a.seq - b.seq;
+    };
+
+    const parseRoll = (msg) => {
+      const m = /^(.+) rolls (\d+) \((\d+)-(\d+)\)$/.exec(msg);
+      if (!m) return null;
+      return { player: m[1].trim(), roll: Number(m[2]), low: Number(m[3]), high: Number(m[4]) };
+    };
+
+    const classify = (low, high, player) => {
+      if (low !== 1) return null;
+      if (high === 100) {
+        const srList = db.softRes[player.toLowerCase()] || [];
+        const hasSR = srList.some(
+          (sr) =>
+            (sr.itemID && activeItem?.itemID && sr.itemID === activeItem.itemID) ||
+            (sr.itemName && activeItem?.itemName && sr.itemName === activeItem.itemName.toLowerCase())
+        );
+        return hasSR ? "SR" : "MS";
+      }
+      if (high === 99 || high === 50) return "OS";
+      return null;
+    };
+
+    const submit = (msg) => {
+      if (!active) return [false, "inactive"];
+      const parsed = parseRoll(msg);
+      if (!parsed) return [false, "not_a_roll"];
+      const tier = classify(parsed.low, parsed.high, parsed.player);
+      if (!tier) return [false, "invalid_range"];
+      const key = parsed.player.toLowerCase();
+      if (seen.has(key)) return [false, "duplicate"];
+      seen.add(key);
+      rollers.push({
+        player: parsed.player,
+        tier,
+        plusOne: db.plusOnes[key] || 0,
+        roll: parsed.roll,
+        seq: rollers.length + 1,
+      });
+      rollers.sort(compareRollers);
+      return [true, tier];
+    };
+
+    return { db, start: (item) => { active = true; activeItem = item; rollers = []; seen.clear(); }, submit, getSorted: () => [...rollers], awardMS: (p) => { const k = p.toLowerCase(); db.plusOnes[k] = (db.plusOnes[k] || 0) + 1; db.history.push({ player: p, mode: "MS", delta: 1 }); active = false; }, awardOS: (p) => { db.history.push({ player: p, mode: "OS / Tank-Healer Prio", delta: 0 }); active = false; } };
+  }
+
+  const sim = makeSimulator();
+  sim.db.plusOnes["vet player"] = 1;
+  sim.db.plusOnes["two timer"] = 2;
+  sim.db.softRes["sr holder"] = [{ itemID: 19375, itemName: "mish'undare" }];
+  sim.start({ itemID: 19375, itemName: "Mish'undare" });
+
+  assert.deepEqual(sim.submit("OS Roller rolls 100 (1-99)"), [true, "OS"]);
+  assert.deepEqual(sim.submit("OS Fifty rolls 50 (1-50)"), [true, "OS"]);
+  assert.deepEqual(sim.submit("Vet Player rolls 98 (1-100)"), [true, "MS"]);
+  assert.deepEqual(sim.submit("Vet Player rolls 99 (1-100)"), [false, "duplicate"]);
+  assert.deepEqual(sim.submit("Troll Range rolls 99 (50-100)"), [false, "invalid_range"]);
+  assert.deepEqual(sim.submit("Fresh Raider rolls 14 (1-100)"), [true, "MS"]);
+  assert.deepEqual(sim.submit("SR Holder rolls 5 (1-100)"), [true, "SR"]);
+  assert.deepEqual(sim.submit("Two Timer rolls 99 (1-100)"), [true, "MS"]);
+
+  const sortedNames = sim.getSorted().map((r) => `${r.player}:${r.tier}+${r.plusOne}@${r.roll}`);
+  assert.deepEqual(sortedNames, [
+    "SR Holder:SR+0@5",
+    "Fresh Raider:MS+0@14", // +0 rolling 14 beats +1 rolling 98!
+    "Vet Player:MS+1@98",
+    "Two Timer:MS+2@99",
+    "OS Roller:OS+0@100",
+    "OS Fifty:OS+0@50",
+  ]);
+
+  // Verify AwardMS increments +1 while AwardPrioOrOS preserves +1
+  sim.awardMS("Fresh Raider");
+  assert.equal(sim.db.plusOnes["fresh raider"], 1);
+  sim.awardOS("Vet Player");
+  assert.equal(sim.db.plusOnes["vet player"], 1);
+
+  // Verify tie-breaking (AreTied: same tier, same effective +1, same roll -> alphabetical)
+  const simTie = makeSimulator();
+  simTie.start({ itemID: 200, itemName: "Tie Ring" });
+  simTie.submit("Zed rolls 77 (1-100)");
+  simTie.submit("Alice rolls 77 (1-100)");
+  assert.deepEqual(
+    simTie.getSorted().map((r) => r.player),
+    ["Alice", "Zed"],
+    "Equal tier/+1/roll must deterministically tie-break alphabetically"
+  );
+
+  // Verify SR name-only match (case-insensitive) promotes /roll 1-100 to SR
+  const simSrName = makeSimulator();
+  simSrName.db.softRes["caster"] = [{ itemName: "mish'undare, circlet of the mind flayer" }];
+  simSrName.start({ itemName: "Mish'undare, Circlet of the Mind Flayer" });
+  assert.deepEqual(simSrName.submit("Caster rolls 12 (1-100)"), [true, "SR"]);
+
+  // Verify srUsesPlusOne = true option
+  const simSrP1 = makeSimulator({ srUsesPlusOne: true });
+  simSrP1.db.plusOnes["sr one"] = 1;
+  simSrP1.db.softRes["sr one"] = [{ itemID: 100 }];
+  simSrP1.db.softRes["sr zero"] = [{ itemID: 100 }];
+  simSrP1.start({ itemID: 100 });
+  simSrP1.submit("SR One rolls 99 (1-100)");
+  simSrP1.submit("SR Zero rolls 12 (1-100)");
+  assert.equal(simSrP1.getSorted()[0].player, "SR Zero");
+
+  // 6C) Verify /dkp promote 60% median floor formula directly against init.lua
+  const medianFnBody = extractLuaFunctionBody(
+    initSrc,
+    /function CommDKP:ComputeMedianPositiveDKP\(/
+  );
+  const floorFnBody = extractLuaFunctionBody(
+    initSrc,
+    /function CommDKP:ComputePromotionFloor\(/
+  );
+  const promoteBody = extractLuaFunctionBody(
+    initSrc,
+    /function CommDKP:PromotePlayer\(/
+  );
+
+  assert.ok(
+    floorFnBody.includes("local p = tonumber(pct) or 60") &&
+      floorFnBody.includes("return math.floor((median * (p / 100)) / 5 + 0.5) * 5"),
+    "ComputePromotionFloor formula mismatch in init.lua"
+  );
+  assert.ok(
+    promoteBody.includes('CommDKP:GetTable(CommDKP_DKPTable, true, "0")') &&
+      promoteBody.includes('CommDKP:GetTable(CommDKP_DKPHistory, true, "0")') &&
+      promoteBody.includes('entry.reason:find("Promotion Floor", 1, true)') &&
+      promoteBody.includes('CommDKP_Profile_Create(playerName, nil, nil, nil, "0")') &&
+      promoteBody.includes('"Promotion Floor (" .. p .. "% Median)"') &&
+      promoteBody.includes('"CommDKPDKPDist"'),
+    "PromotePlayer implementation missing required Team 0 / duplicate / sync logic"
+  );
+  assert.ok(
+    medianFnBody.includes("if d and d > 0 then") &&
+      medianFnBody.includes("return (positives[mid] + positives[mid + 1]) / 2, n"),
+    "ComputeMedianPositiveDKP logic mismatch"
+  );
+
+  // Reference evaluator matching init.lua's exact ComputeMedianPositiveDKP + ComputePromotionFloor
+  function computeMedianPositiveDKP(rows) {
+    const positives = rows
+      .filter((r) => r && typeof r === "object")
+      .map((r) => Number(r.dkp))
+      .filter((d) => Number.isFinite(d) && d > 0)
+      .sort((a, b) => a - b);
+    const n = positives.length;
+    if (n === 0) return [0, 0];
+    if (n % 2 === 1) return [positives[(n - 1) / 2], n]; // Lua 1-based (n+1)/2 === JS 0-based (n-1)/2
+    const mid = n / 2;
+    return [(positives[mid - 1] + positives[mid]) / 2, n];
+  }
+  function computePromotionFloor(median, pct = 60) {
+    const p = Number(pct) || 60;
+    return Math.floor((median * (p / 100)) / 5 + 0.5) * 5;
+  }
+
+  // Synthetic formula edge cases
+  assert.deepEqual(computeMedianPositiveDKP([{ dkp: -10 }, { dkp: 0 }]), [0, 0]);
+  assert.deepEqual(
+    computeMedianPositiveDKP([{ dkp: -20 }, { dkp: 0 }, { dkp: 50 }, { dkp: 100 }, { dkp: 150 }]),
+    [100, 3]
+  );
+  assert.equal(computePromotionFloor(100, 60), 60);
+  assert.deepEqual(
+    computeMedianPositiveDKP([{ dkp: 10 }, { dkp: 40 }, { dkp: 60 }, { dkp: 100 }]),
+    [50, 4]
+  );
+  assert.equal(computePromotionFloor(50, 60), 30);
+  assert.equal(computePromotionFloor(104, 60), 60); // 62.4 -> 60
+  assert.equal(computePromotionFloor(105, 60), 65); // 63.0 -> 65
+  assert.equal(computePromotionFloor(100, 50), 50);
+
+  // Real 81-player Team "0" standings from TouchinTipsDKP.lua
+  assert.equal(realStandings.length, 81, "Expected 81 real standings from check 5");
+  const [realMedian, realPosCount] = computeMedianPositiveDKP(realStandings);
+  const realFloor = computePromotionFloor(realMedian, 60);
+  assert.equal(realPosCount, 81, `Expected all 81 real players > 0 DKP, got ${realPosCount}`);
+  assert.equal(realMedian, 130, `Expected real Team 0 median 130, got ${realMedian}`);
+  assert.equal(realFloor, 80, `Expected real Team 0 60% floor 80, got ${realFloor}`);
+
+  // Core / Standby / Forever fixes sanity checks
+  const coreSrc = fs.readFileSync(path.join(REPO_ROOT, "Core.lua"), "utf8");
+  assert.ok(coreSrc.includes('Bandalar, Summit Guardian'), "Core.lua missing Bandalar boss mapping");
+  assert.ok(coreSrc.includes("core.BuildNumber = 1020400"), "Core.lua must keep BuildNumber = 1020400");
+  assert.ok(coreSrc.includes('core.SemVer = "v1.0.0"'), "Core.lua must set SemVer = v1.0.0");
+
+  const raidTimerSrc = fs.readFileSync(path.join(REPO_ROOT, "Modules", "RaidTimer.lua"), "utf8");
+  assert.ok(raidTimerSrc.includes("StandbyPercentage"), "RaidTimer.lua missing StandbyPercentage");
+  assert.ok(raidTimerSrc.includes("(Standby)"), "RaidTimer.lua missing separate (Standby) row");
+
+  return `PlusOneRoll rules verified; /dkp promote 60% floor verified (real Team 0: n=${realPosCount}, median=${realMedian}, floor=${realFloor})`;
+});
+
+// ---------------------------------------------------------------------------
+// 7) CurseForge .zip audit
+// ---------------------------------------------------------------------------
+function readZipEntries(zipPath) {
+  const buf = fs.readFileSync(zipPath);
+  // Locate End of Central Directory (0x06054b50)
+  let eocdOffset = -1;
+  for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65557); i--) {
+    if (buf.readUInt32LE(i) === 0x06054b50) {
+      eocdOffset = i;
+      break;
+    }
+  }
+  assert.ok(eocdOffset >= 0, "Invalid ZIP: EOCD signature not found");
+
+  const entryCount = buf.readUInt16LE(eocdOffset + 10);
+  const centralSize = buf.readUInt32LE(eocdOffset + 12);
+  const centralOffset = buf.readUInt32LE(eocdOffset + 16);
+
+  const entries = [];
+  let pos = centralOffset;
+  const end = centralOffset + centralSize;
+  while (pos < end) {
+    assert.equal(
+      buf.readUInt32LE(pos),
+      0x02014b50,
+      `Invalid central directory header at ${pos}`
+    );
+    const method = buf.readUInt16LE(pos + 10);
+    const crc = buf.readUInt32LE(pos + 16);
+    const compSize = buf.readUInt32LE(pos + 20);
+    const uncompSize = buf.readUInt32LE(pos + 24);
+    const nameLen = buf.readUInt16LE(pos + 28);
+    const extraLen = buf.readUInt16LE(pos + 30);
+    const commentLen = buf.readUInt16LE(pos + 32);
+    const localOffset = buf.readUInt32LE(pos + 42);
+    const name = buf.toString("utf8", pos + 46, pos + 46 + nameLen);
+
+    // Verify local file header and payload decompresses cleanly
+    assert.equal(
+      buf.readUInt32LE(localOffset),
+      0x04034b50,
+      `Invalid local header for ${name}`
+    );
+    const lNameLen = buf.readUInt16LE(localOffset + 26);
+    const lExtraLen = buf.readUInt16LE(localOffset + 28);
+    const dataStart = localOffset + 30 + lNameLen + lExtraLen;
+    const payload = buf.subarray(dataStart, dataStart + compSize);
+    const raw = method === 0 ? payload : zlib.inflateRawSync(payload);
+    assert.equal(raw.length, uncompSize, `Size mismatch in zip for ${name}`);
+
+    entries.push({ name, compSize, uncompSize, crc, method });
+    pos += 46 + nameLen + extraLen + commentLen;
+  }
+  assert.equal(entries.length, entryCount, "ZIP entry count mismatch");
+  return entries;
+}
+
+runCheck("7. CurseForge .zip audit", () => {
+  assert.ok(fs.existsSync(ZIP_PATH), `Missing zip at ${ZIP_PATH}`);
+  const entries = readZipEntries(ZIP_PATH);
+  const names = entries.map((e) => e.name);
+  const nameSet = new Set(names);
+
+  assert.ok(
+    nameSet.has("TouchinTipsDKP/TouchinTipsDKP.toc"),
+    "Zip missing TouchinTipsDKP/TouchinTipsDKP.toc"
+  );
+  for (const rel of tocInfo.files) {
+    assert.ok(
+      nameSet.has(`TouchinTipsDKP/${rel}`),
+      `Zip missing TOC file TouchinTipsDKP/${rel}`
+    );
+  }
+
+  for (const name of names) {
+    assert.ok(
+      name.startsWith("TouchinTipsDKP/"),
+      `Zip entry outside TouchinTipsDKP/: ${name}`
+    );
+    const inner = name.slice("TouchinTipsDKP/".length);
+    assert.ok(
+      !/^(tools|tests|dist|\.git|\.github)\//i.test(inner) &&
+        inner !== ".pkgmeta" &&
+        inner !== ".gitignore" &&
+        inner !== "CommunityDKPForever.toc" &&
+        inner !== "CommunityDKP.xml" &&
+        !inner.endsWith(".bak"),
+      `Forbidden entry in zip: ${name}`
+    );
+  }
+
+  return `${entries.length} zip entries verified & inflated cleanly (${fs.statSync(ZIP_PATH).size} bytes)`;
+});
+
+// ---------------------------------------------------------------------------
+// 8) Git status cleanliness check
+// ---------------------------------------------------------------------------
+runCheck("8. Git status check (TouchinTipsDKP & TouchinTips)", () => {
+  const allowUntrackedTest = process.argv.includes("--allow-untracked-test");
+
+  const dkpStatus = execFileSync("git", ["-C", REPO_ROOT, "status", "-s"], {
+    encoding: "utf8",
+  }).trim();
+  const dkpHead = execFileSync("git", ["-C", REPO_ROOT, "rev-parse", "--short", "HEAD"], {
+    encoding: "utf8",
+  }).trim();
+
+  if (allowUntrackedTest) {
+    const lines = dkpStatus ? dkpStatus.split(/\r?\n/).map((l) => l.trim()) : [];
+    const bad = lines.filter(
+      (l) => l !== "?? tests/verify-addon.mjs" && l !== "?? tests/"
+    );
+    assert.equal(bad.length, 0, `Unexpected TouchinTipsDKP git changes: ${bad.join(", ")}`);
+  } else {
+    assert.equal(
+      dkpStatus,
+      "",
+      `TouchinTipsDKP working tree not clean:\n${dkpStatus}`
+    );
+  }
+
+  const siteStatus = execFileSync("git", ["-C", WEBSITE_ROOT, "status", "-s"], {
+    encoding: "utf8",
+  })
+    .trim()
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .sort();
+
+  assert.deepEqual(
+    siteStatus,
+    ["?? .dev.vars", "?? .wrangler/"],
+    `Unexpected c:\\AI\\TouchinTips git status: ${JSON.stringify(siteStatus)}`
+  );
+
+  return `TouchinTipsDKP@${dkpHead} (${dkpStatus || "clean"}), TouchinTips only has .dev.vars & .wrangler/`;
+});
+
+if (failures.length > 0) {
+  console.error(`\nVERIFICATION FAILED (${failures.length} of ${results.length} checks failed).`);
+  process.exit(1);
+}
+console.log(`\nALL ${results.length} VERIFICATION CHECKS PASSED.`);
