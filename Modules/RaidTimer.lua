@@ -115,19 +115,15 @@ local function AwardRaid(amount, reason)
 				end
 			end
 
-			if #CommDKP:GetTable(CommDKP_Standby, true) > 0 and core.DB.DKPBonus.IncStandby then
-				local standbyBefore = #CommDKP:GetTable(CommDKP_Standby, true)   -- AD-36.7 (BR-28.21b)
-				local i = 1
-
-				while i <= #CommDKP:GetTable(CommDKP_Standby, true) do
-					local standbyProfile = CommDKP:GetTable(CommDKP_Standby, true)[i].player;
-					-- AD-15.7: standby players are not grouped; fall back to the guild roster's online flag.
-					local isOnline = standbyProfile and (UnitIsConnected(standbyProfile) or CommDKP:IsGuildMemberOnline(standbyProfile));
-					-- AD-15.3(b): whole-name, plain-text match ("Bank" must not match "Bank Robbers,").
-					if standbyProfile and strfind(","..tempList, ","..standbyProfile..",", 1, true) then
-						table.remove(CommDKP:GetTable(CommDKP_Standby, true), i)
-					else
-						if standbyProfile and (not OnlineOnly or isOnline) then
+			local standbyTbl = CommDKP:GetTable(CommDKP_Standby, true)
+			if #standbyTbl > 0 and core.DB.DKPBonus.IncStandby then
+				local paidLookup = "," .. string.lower(tempList)
+				for i=1, #standbyTbl do
+					local standbyProfile = standbyTbl[i] and standbyTbl[i].player
+					-- Persistent Standby roster: award non-duplicate checked-in players without removing them mid-raid.
+					if standbyProfile and not strfind(paidLookup, "," .. string.lower(standbyProfile) .. ",", 1, true) then
+						local isOnline = UnitIsConnected(standbyProfile) or CommDKP:IsGuildMemberOnline(standbyProfile)
+						if not OnlineOnly or isOnline then
 							CommDKP:AwardPlayer(standbyProfile, standbyAmount)
 							if pct < 100 then
 								tempList2 = tempList2..standbyProfile..",";
@@ -135,11 +131,7 @@ local function AwardRaid(amount, reason)
 								tempList = tempList..standbyProfile..",";
 							end
 						end
-						i=i+1
 					end
-				end
-				if #CommDKP:GetTable(CommDKP_Standby, true) < standbyBefore then   -- pruned: same snapshot as TableFunctions.lua
-					CommDKP.Sync:SendData("CommDKPStand", CommDKP:GetTable(CommDKP_Standby, true))
 				end
 			end
 
@@ -195,8 +187,13 @@ function CommDKP:StopRaidTimer(mirrored)
 	end
 	core.RaidInProgress = false
 	core.RaidInPause = false
+	core.StandbyActive = false
 	if core.DB then
 		core.DB.RaidSession = { active = false, mode = "ended", updatedAt = time() }
+	end
+	if CommDKP.ClearCheckedInStandby then
+		local bcast = (not mirrored) and CommDKP.GuildCommitAllowed and CommDKP:GuildCommitAllowed()
+		CommDKP:ClearCheckedInStandby(bcast)
 	end
 	local rtc = CommDKP.ConfigTab2 and CommDKP.ConfigTab2.RaidTimerContainer
 	if rtc then
@@ -265,8 +262,21 @@ function CommDKP:StartRaidTimer(pause, syncTimer, syncSecondCount, syncMinuteCou
 			increment = core.DB.modes.increment;
 			core.RaidInProgress = true
 			core.RaidInPause = false
+			core.StandbyActive = true
 			if core.DB then
 				core.DB.RaidSession = { active = true, mode = "dkp", updatedAt = time() }
+			end
+			if not mirrored then
+				local canLead = (CommDKP.IsDesignatedDKPLogger and CommDKP:IsDesignatedDKPLogger()) or CommDKP:CheckRaidLeader()
+				if CommDKP.CheckInCurrentRaidToStandby then
+					CommDKP:CheckInCurrentRaidToStandby(canLead and "force" or false)
+				end
+				if canLead and IsInGuild() and CommDKP.SendGuildChat then
+					CommDKP:SendGuildChat("TouchinTips DKP: Main 20-Man DKP raid started! Current raid checked in; bench players whisper !standby (or type !standby in /g) to check in for +10 DKP per boss kill.", CommDKP.PRM and CommDKP.PRM.GM_CTX)
+				end
+			end
+			if CommDKP.RefreshCheckedInUI then
+				CommDKP:RefreshCheckedInUI()
 			end
 		else -- pause == true
 			CommDKP.RaidTimer:SetScript("OnUpdate", nil)
@@ -325,8 +335,12 @@ function CommDKP:StartRaidTimer(pause, syncTimer, syncSecondCount, syncMinuteCou
 			StartBonus = core.DB.DKPBonus.OnTimeBonus;
 			core.RaidInProgress = true
 			core.RaidInPause = false
+			core.StandbyActive = true
 			if core.DB then
 				core.DB.RaidSession = { active = true, mode = "dkp", updatedAt = time() }
+			end
+			if CommDKP.RefreshCheckedInUI then
+				CommDKP:RefreshCheckedInUI()
 			end
 			if not StartAwarded and core.DB.DKPBonus.GiveRaidStart then
 				StartAwarded = true;

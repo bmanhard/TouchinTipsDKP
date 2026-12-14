@@ -2974,3 +2974,200 @@ function CommDKP:EnforceLockedBaselines()
 	WipeBidTable(CommDKP_MaxBids)
 	return true
 end
+
+local function FindRowIndexCaseInsensitive(tbl, targetName)
+	if type(tbl) ~= "table" or type(targetName) ~= "string" or targetName == "" then return nil end
+	local want = string.lower(targetName)
+	for i = 1, #tbl do
+		local row = tbl[i]
+		if type(row) == "table" and type(row.player) == "string" and string.lower(row.player) == want then
+			return i, row
+		end
+	end
+	return nil
+end
+
+function CommDKP:CheckInPlayerToStandby(rawName, classHint, broadcast)
+	if type(rawName) ~= "string" or rawName == "" then
+		return false, "Invalid player name."
+	end
+	local trimmed = rawName:gsub("^%s+", ""):gsub("%s+$", "")
+	if trimmed == "" then
+		return false, "Invalid player name."
+	end
+
+	local playerName = (CommDKP.NormalizeName and CommDKP:NormalizeName(trimmed)) or trimmed
+	if type(CommDKP.ResolveRosterName) == "function" then
+		local okR, resolved = pcall(CommDKP.ResolveRosterName, CommDKP, playerName)
+		if okR and type(resolved) == "string" and resolved ~= "" then
+			playerName = resolved
+		end
+	end
+
+	local dkpTable = CommDKP:GetTable(CommDKP_DKPTable, true)
+	if type(dkpTable) ~= "table" then
+		return false, "DKP table not initialized."
+	end
+
+	local _, row = FindRowIndexCaseInsensitive(dkpTable, playerName)
+	if not row then
+		local resolvedClass = classHint
+		local foundInRaidOrGuild = false
+		if type(IsInRaid) == "function" and IsInRaid() and type(GetRaidRosterInfo) == "function" then
+			for i = 1, 40 do
+				local rName, _, _, _, _, rClass = GetRaidRosterInfo(i)
+				if rName then
+					local rn = (CommDKP.NormalizeName and CommDKP:NormalizeName(rName)) or rName
+					if string.lower(rn) == string.lower(playerName) then
+						playerName = rn
+						resolvedClass = resolvedClass or rClass
+						foundInRaidOrGuild = true
+					end
+				end
+			end
+		end
+		if not foundInRaidOrGuild and type(IsInGuild) == "function" and IsInGuild() and type(GetGuildRosterInfo) == "function" and type(GetNumGuildMembers) == "function" then
+			local nGuild = tonumber(GetNumGuildMembers()) or 0
+			for i = 1, nGuild do
+				local gName, _, _, _, _, _, _, _, _, _, gClass = GetGuildRosterInfo(i)
+				if gName then
+					local gn = (CommDKP.StripRealm and CommDKP:StripRealm(gName)) or gName
+					if string.lower(gn) == string.lower(playerName) then
+						playerName = gn
+						resolvedClass = resolvedClass or gClass
+						foundInRaidOrGuild = true
+					end
+				end
+			end
+		end
+
+		if not foundInRaidOrGuild and not classHint then
+			return false, "Player not found in guild or DKP table."
+		end
+
+		if type(_G) == "table" and type(_G.CommDKP_Profile_Create) == "function" then
+			pcall(_G.CommDKP_Profile_Create, playerName, resolvedClass, nil, nil, "0")
+			_, row = FindRowIndexCaseInsensitive(dkpTable, playerName)
+		end
+		if not row then
+			row = {
+				player = playerName,
+				class = resolvedClass or "UNKNOWN",
+				dkp = 0,
+				previous_dkp = 0,
+				lifetime_gained = 0,
+				lifetime_spent = 0,
+				rank = 20,
+				rankName = "None",
+				spec = "No Spec Reported",
+				role = "No Role Reported",
+				version = "Unknown",
+			}
+			table.insert(dkpTable, row)
+		end
+	end
+
+	local standbyTbl = CommDKP:GetTable(CommDKP_Standby, true)
+	if type(standbyTbl) ~= "table" then
+		return false, "Standby table not initialized."
+	end
+
+	local sbIdx = FindRowIndexCaseInsensitive(standbyTbl, row.player)
+	if sbIdx then
+		return true, "already", row.player
+	end
+
+	table.insert(standbyTbl, row)
+	if broadcast and CommDKP.Sync and type(CommDKP.Sync.SendData) == "function" then
+		pcall(CommDKP.Sync.SendData, CommDKP.Sync, "CommDKPStand", standbyTbl)
+	end
+	if type(CommDKP.RefreshCheckedInUI) == "function" then
+		pcall(CommDKP.RefreshCheckedInUI, CommDKP)
+	end
+	return true, "added", row.player
+end
+
+function CommDKP:CheckInCurrentRaidToStandby(broadcast)
+	if type(IsInRaid) == "function" and not IsInRaid() then
+		local standbyTbl = CommDKP:GetTable(CommDKP_Standby, true)
+		return 0, type(standbyTbl) == "table" and #standbyTbl or 0
+	end
+	if type(GetRaidRosterInfo) ~= "function" then
+		local standbyTbl = CommDKP:GetTable(CommDKP_Standby, true)
+		return 0, type(standbyTbl) == "table" and #standbyTbl or 0
+	end
+
+	local added = 0
+	for i = 1, 40 do
+		local rawName, _, _, _, _, fileName = GetRaidRosterInfo(i)
+		if rawName then
+			local ok, status = CommDKP:CheckInPlayerToStandby(rawName, fileName, false)
+			if ok and status == "added" then
+				added = added + 1
+			end
+		end
+	end
+
+	local standbyTbl = CommDKP:GetTable(CommDKP_Standby, true)
+	if (broadcast == "force" or (broadcast and added > 0)) and CommDKP.Sync and type(CommDKP.Sync.SendData) == "function" then
+		pcall(CommDKP.Sync.SendData, CommDKP.Sync, "CommDKPStand", standbyTbl)
+	end
+	if type(CommDKP.RefreshCheckedInUI) == "function" then
+		pcall(CommDKP.RefreshCheckedInUI, CommDKP)
+	end
+	return added, type(standbyTbl) == "table" and #standbyTbl or 0
+end
+
+function CommDKP:ClearCheckedInStandby(broadcast)
+	local standbyTbl = CommDKP:GetTable(CommDKP_Standby, true)
+	if type(standbyTbl) == "table" then
+		WipeTableContents(standbyTbl)
+		if broadcast and CommDKP.Sync and type(CommDKP.Sync.SendData) == "function" then
+			pcall(CommDKP.Sync.SendData, CommDKP.Sync, "CommDKPStand", standbyTbl)
+		end
+	end
+	if type(CommDKP.RefreshCheckedInUI) == "function" then
+		pcall(CommDKP.RefreshCheckedInUI, CommDKP)
+	end
+	if type(CommDKP.FilterDKPTable) == "function" and CommDKP.DKPTable and CommDKP.UIConfig and CommDKP.UIConfig:IsShown() then
+		pcall(CommDKP.FilterDKPTable, CommDKP, core.currentSort, "reset")
+	end
+end
+
+function CommDKP:GetCheckedInCounts()
+	local inRaidSet = {}
+	local inRaidCount = 0
+	if type(IsInRaid) == "function" and IsInRaid() and type(GetRaidRosterInfo) == "function" then
+		for i = 1, 40 do
+			local rawName = GetRaidRosterInfo(i)
+			if rawName then
+				local norm = (CommDKP.NormalizeName and CommDKP:NormalizeName(rawName)) or rawName
+				local low = string.lower(norm)
+				if not inRaidSet[low] then
+					inRaidSet[low] = true
+					inRaidCount = inRaidCount + 1
+				end
+			end
+		end
+	end
+
+	local standbyTbl = CommDKP:GetTable(CommDKP_Standby, true)
+	local benchSet = {}
+	local onBenchCount = 0
+	local standbyTotal = 0
+	if type(standbyTbl) == "table" then
+		standbyTotal = #standbyTbl
+		for i = 1, #standbyTbl do
+			local entry = standbyTbl[i]
+			if type(entry) == "table" and type(entry.player) == "string" and entry.player ~= "" then
+				local low = string.lower(entry.player)
+				if not inRaidSet[low] and not benchSet[low] then
+					benchSet[low] = true
+					onBenchCount = onBenchCount + 1
+				end
+			end
+		end
+	end
+
+	return (inRaidCount + onBenchCount), inRaidCount, onBenchCount, standbyTotal
+end

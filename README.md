@@ -28,6 +28,7 @@ It combines **Locked Open-Bid Raid Chat DKP** (`First Bidder`, `/raid` high-bid 
   - Maps `Bandalar, Summit Guardian` to `Hyjal Summit`.
   - Automatically syncs `CurrentRaidZone` on zone entry (`ZONE_CHANGED_NEW_AREA` / `PLAYER_ENTERING_WORLD`) inside `Hyjal Summit`, `Onyxia's Lair`, and `The Barrow Deeps`.
 - **Officer Commands**
+  - `/dkp checkin [Player]` (or `/dkp standby [Player]`) — snapshots the current raid or checks in a bench player onto tonight's persistent Standby list for `+10` DKP per boss kill across rotations until `End Raid`.
   - `/dkp preset [raid]` — re-enforces locked Touchin Tips Open-Bid Raid Chat baselines and broadcasts to sync legacy `CommunityDKPForever` clients.
   - `/dkp modes` / `/dkp lootmodes` / `/dkp standbypct` — prints a concise read-only summary of the locked DKP & `100%` Standby baselines.
   - `/dkp promote <Player> [pct]` — awards a `60%` (default, rounded to nearest 5) positive-team-median DKP promotion floor once per player.

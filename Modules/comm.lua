@@ -1831,6 +1831,7 @@ end
 function CommDKP:StandByReceived(commObject)
   CommDKP:SetTable(CommDKP_Standby, true, commObject.Data, commObject.CurrentTeam); -- issues/153
   CommDKP:FilterDKPTable(core.currentSort, "reset")   -- AD-36.7 (BR-28.21a): no-op without the main window
+  if CommDKP.RefreshCheckedInUI then CommDKP:RefreshCheckedInUI() end
 end
 
 ----------

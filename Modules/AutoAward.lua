@@ -38,7 +38,12 @@ function CommDKP:AutoAward(phase, amount, reason) -- phase identifies who to awa
 					end
 				end
 
+				local newlyCheckedIn = 0
 				if phase == 1 or phase == 3 then
+					-- Snapshot everyone currently in raid onto tonight's persistent Standby list so rotations keep credit.
+					if type(CommDKP.CheckInCurrentRaidToStandby) == "function" then
+						newlyCheckedIn = CommDKP:CheckInCurrentRaidToStandby(false) or 0
+					end
 					for i=1, 40 do
 						local tempName, _rank, _subgroup, _level, _class, _fileName, zone, online = GetRaidRosterInfo(i)
 						tempName = tempName and CommDKP:NormalizeName(tempName)	-- AD-15.3(a)
@@ -56,34 +61,36 @@ function CommDKP:AutoAward(phase, amount, reason) -- phase identifies who to awa
 					end
 				end
 
-				if #CommDKP:GetTable(CommDKP_Standby, true) > 0 and core.DB.DKPBonus.AutoIncStandby and (phase == 2 or phase == 3) then
-					local raidParty = "";
-					for i=1, 40 do
-						local tempName = GetRaidRosterInfo(i)
-						tempName = tempName and CommDKP:NormalizeName(tempName)	-- AD-15.3(a)
-						if tempName then
-							raidParty = raidParty..tempName..","
+				local standbyTbl = CommDKP:GetTable(CommDKP_Standby, true)
+				if #standbyTbl > 0 and core.DB.DKPBonus.AutoIncStandby and (phase == 2 or phase == 3) then
+					local paidLookup = "," .. string.lower(tempList)
+					if phase == 2 then
+						local raidParty = ""
+						for i=1, 40 do
+							local tempName = GetRaidRosterInfo(i)
+							tempName = tempName and CommDKP:NormalizeName(tempName)
+							if tempName then
+								raidParty = raidParty .. string.lower(tempName) .. ","
+							end
+						end
+						paidLookup = "," .. raidParty
+					end
+					-- Persistent Standby roster: award everyone checked in who wasn't already paid in tempList, without pruning!
+					for i=1, #standbyTbl do
+						local entry = standbyTbl[i]
+						if type(entry) == "table" and type(entry.player) == "string" and entry.player ~= "" then
+							if not strfind(paidLookup, "," .. string.lower(entry.player) .. ",", 1, true) then
+								CommDKP:AwardPlayer(entry.player, standbyAmount)
+								tempList2 = tempList2 .. entry.player .. ","
+							end
 						end
 					end
-					-- AD-15.3(b): whole-name, plain-text matches against the comma-delimited roster.
-					for i=1, #CommDKP:GetTable(CommDKP_Standby, true) do
-						if not strfind(","..raidParty, ","..CommDKP:GetTable(CommDKP_Standby, true)[i].player..",", 1, true) then
-							CommDKP:AwardPlayer(CommDKP:GetTable(CommDKP_Standby, true)[i].player, standbyAmount)
-							tempList2 = tempList2..CommDKP:GetTable(CommDKP_Standby, true)[i].player..",";
-						end
-					end
-					local standbyBefore = #CommDKP:GetTable(CommDKP_Standby, true)   -- AD-36.7 (BR-28.21b)
-					local i = 1
-					while i <= #CommDKP:GetTable(CommDKP_Standby, true) do
-						if CommDKP:GetTable(CommDKP_Standby, true)[i] and strfind(","..raidParty, ","..CommDKP:GetTable(CommDKP_Standby, true)[i].player..",", 1, true) then
-							table.remove(CommDKP:GetTable(CommDKP_Standby, true), i)
-						else
-							i=i+1
-						end
-					end
-					if #CommDKP:GetTable(CommDKP_Standby, true) < standbyBefore then   -- pruned: same snapshot as TableFunctions.lua
-						CommDKP.Sync:SendData("CommDKPStand", CommDKP:GetTable(CommDKP_Standby, true))
-					end
+				end
+				if newlyCheckedIn > 0 and CommDKP.Sync and type(CommDKP.Sync.SendData) == "function" then
+					CommDKP.Sync:SendData("CommDKPStand", standbyTbl)
+				end
+				if type(CommDKP.RefreshCheckedInUI) == "function" then
+					CommDKP:RefreshCheckedInUI()
 				end
 
 				if tempList ~= "" or tempList2 ~= "" then

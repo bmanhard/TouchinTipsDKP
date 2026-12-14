@@ -110,10 +110,14 @@ local function RestoreRaidSessionState(syncUI)
 		if age >= 0 and age < RAID_SESSION_TTL then
 			core.RaidInProgress = true
 			core.RaidInPause = false
+			core.StandbyActive = true
 			if syncUI and CommDKP.ConfigTab2 and CommDKP.StartRaidTimer then
 				core.RaidInProgress = false
 				pcall(CommDKP.StartRaidTimer, CommDKP, false)
 				core.RaidInProgress = true
+			end
+			if syncUI and CommDKP.RefreshCheckedInUI then
+				pcall(CommDKP.RefreshCheckedInUI, CommDKP)
 			end
 			if syncUI and not resumedNoticePrinted then
 				resumedNoticePrinted = true
@@ -121,6 +125,15 @@ local function RestoreRaidSessionState(syncUI)
 			end
 		else
 			s.active = false
+			core.StandbyActive = false
+			if CommDKP.ClearCheckedInStandby then
+				pcall(CommDKP.ClearCheckedInStandby, CommDKP, false)
+			end
+		end
+	elseif type(s) == "table" and not s.active then
+		local age = time() - (tonumber(s.updatedAt) or 0)
+		if age >= RAID_SESSION_TTL and CommDKP.ClearCheckedInStandby then
+			pcall(CommDKP.ClearCheckedInStandby, CommDKP, false)
 		end
 	end
 end
@@ -134,14 +147,20 @@ StaticPopupDialogs["TTDKP_HYJAL_MODE"] = {
 		core.DB.RaidSession = { active = true, mode = "dkp", updatedAt = time() }
 		core.RaidInProgress = true
 		core.RaidInPause = false
+		core.StandbyActive = true
 		if CommDKP.GuildCommitAllowed and CommDKP:GuildCommitAllowed() and CommDKP.Sync and CommDKP.Sync.SendData then
 			CommDKP.Sync:SendData("CommDKPRaidTime", "start,false 0 0 false false true")
 		end
 		if CommDKP.ConfigTab2 and CommDKP.StartRaidTimer then
 			core.RaidInProgress = false
 			pcall(CommDKP.StartRaidTimer, CommDKP, false)
+		elseif CommDKP.CheckInCurrentRaidToStandby then
+			local canLead = (CommDKP.IsDesignatedDKPLogger and CommDKP:IsDesignatedDKPLogger()) or CommDKP:CheckRaidLeader()
+			CommDKP:CheckInCurrentRaidToStandby(canLead and "force" or false)
 		end
 		core.RaidInProgress = true
+		core.StandbyActive = true
+		if CommDKP.RefreshCheckedInUI then CommDKP:RefreshCheckedInUI() end
 		CommDKP:Print("Main 20-Man DKP armed: +10 DKP per Hyjal boss kill (100% Bench/Standby included).")
 	end,
 	OnCancel = function()
@@ -586,6 +605,34 @@ CommDKP.Commands = {
     local ok, msg = CommDKP:PromotePlayer(rawName, pct, force)
     CommDKP:Print(msg)
   end,
+  ["checkin"] = function(...)
+    if not (core.DB and core.DB.defaults) then
+      CommDKP:Print("TouchinTips DKP has not completed initialization.")
+      return
+    end
+    CommDKP:CheckOfficer()
+    if not core.IsOfficer then
+      CommDKP:Print(L["NOPERMISSION"])
+      return
+    end
+    local rawName = strjoin(" ", ...)
+    rawName = rawName and strtrim(rawName) or ""
+    if rawName == "" then
+      local added = (CommDKP.CheckInCurrentRaidToStandby and CommDKP:CheckInCurrentRaidToStandby("force")) or 0
+      local total, inRaid, onBench = CommDKP:GetCheckedInCounts()
+      CommDKP:Print(("Checked-In Roster updated (+%d new): %d total (%d in raid, %d bench/standby)."):format(added, total, inRaid, onBench))
+    else
+      local ok, status, resolved = CommDKP:CheckInPlayerToStandby(rawName, nil, true)
+      if ok then
+        local total, inRaid, onBench = CommDKP:GetCheckedInCounts()
+        local verb = (status == "already") and "already checked in" or "checked in"
+        CommDKP:Print(("%s %s onto tonight's Standby / DKP list (%d total: %d in raid, %d bench)."):format(resolved or rawName, verb, total, inRaid, onBench))
+      else
+        CommDKP:Print(status or "Could not check in player.")
+      end
+    end
+  end,
+  ["standby"] = function(...) return CommDKP.Commands.checkin(...) end,
   ["help"] = function()
     CommDKP:Print(" ");
     CommDKP:Print(L["SLASHCOMMANDLIST"]..":")
@@ -603,6 +650,7 @@ CommDKP.Commands = {
     CommDKP:Print("|cff00cc66/dkp export|r - "..L["DKPEXPORTHELP"]);
     CommDKP:Print("|cff00cc66/dkp standbypct|r - Print locked Standby DKP percentage (100%)");
     CommDKP:Print("|cff00cc66/dkp preset [raid]|r - Apply Touchin Tips Open-Bid Raid Chat preset");
+    CommDKP:Print("|cff00cc66/dkp checkin [Player]|r - Check in current raid or bench player for tonight's boss DKP");
     CommDKP:Print("|cff00cc66/dkp promote <Player> [pct] [force]|r - Apply Team 0 promotion floor");
     CommDKP:Print("|cff00cc66/ttroll|r - Open MS>OS (+1) roll manager");
     CommDKP:Print(" ");
@@ -898,21 +946,13 @@ function CommDKP_OnEvent(self, event, arg1, ...)
 		eventDelay[event] = nil;
 	end
 
-	-- unregister unneccessary events
-	if event == "CHAT_MSG_WHISPER" and not core.DB.modes.channels.whisper then
-		self:UnregisterEvent("CHAT_MSG_WHISPER")
-		return
-	end
+	-- Keep CHAT_MSG_WHISPER and CHAT_MSG_GUILD registered for !standby check-ins & !dkp queries.
 	if (event == "CHAT_MSG_RAID" or event == "CHAT_MSG_RAID_LEADER") and not core.DB.modes.channels.raid then
 		self:UnregisterEvent("CHAT_MSG_RAID")
 		self:UnregisterEvent("CHAT_MSG_RAID_LEADER")
 		return
 	end
 	if event == "CHAT_MSG_GUILD" and CommDKP:TeamChatOwned() then return end	-- D-38.15 (BR-38.87): silent; a team never unregisters it
-	if event == "CHAT_MSG_GUILD" and not core.DB.modes.channels.guild and not core.DB.modes.StandbyOptIn then
-		self:UnregisterEvent("CHAT_MSG_GUILD")
-		return
-	end
 
 	-- CDKP-003 (AC-3): chat text/sender can be Secret Values in restricted contexts; any string op
 	-- (strlower/strfind) on them errors. Refuse before parsing and tell the officer running an auction.
@@ -978,14 +1018,11 @@ function CommDKP_OnEvent(self, event, arg1, ...)
 	elseif event == "CHAT_MSG_WHISPER" then
 		CommDKP:CheckOfficer()
 		if core.IsOfficer then
-
 			arg1 = strlower(arg1)
-			if core.StandbyActive and string.find(arg1, "!standby") == 1 and CommDKP.PRM and CommDKP.PRM:IsPRMContext(CommDKP.PRM:GetExecContext()) then
-				CommDKP_Standby_Handler(arg1, ...)		-- AD-43 §7A.1 K-1: a team opt-in is heard during an auction
-			elseif (core.BidInProgress or string.find(arg1, "!dkp") == 1 or string.find(arg1, "！dkp") == 1) then
-				CommDKP_CHAT_MSG_WHISPER(arg1, ...)
-			elseif string.find(arg1, "!standby") == 1 and core.StandbyActive then
+			if string.find(arg1, "!standby") == 1 and (core.StandbyActive or core.RaidInProgress) then
 				CommDKP_Standby_Handler(arg1, ...)
+			elseif (core.BidInProgress and core.DB.modes.channels.whisper) or string.find(arg1, "!dkp") == 1 or string.find(arg1, "！dkp") == 1 then
+				CommDKP_CHAT_MSG_WHISPER(arg1, ...)
 			end
 		end
 	elseif event == "PLAYER_GUILD_UPDATE" then             -- AD-20.2.4 (CDKP-013a); arg1 = unitTarget (may be nil)
@@ -1001,7 +1038,9 @@ function CommDKP_OnEvent(self, event, arg1, ...)
 	elseif event == "CHAT_MSG_RAID" or event == "CHAT_MSG_RAID_LEADER" then
 		CommDKP:CheckOfficer()
 		arg1 = strlower(arg1)
-		if (core.BidInProgress or string.find(arg1, "!dkp") == 1 or string.find(arg1, "!standby") == 1 or string.find(arg1, "！dkp") == 1) and core.IsOfficer == true then
+		if string.find(arg1, "!standby") == 1 and (core.StandbyActive or core.RaidInProgress) and core.IsOfficer == true then
+			CommDKP_Standby_Handler(arg1, ...)
+		elseif (core.BidInProgress or string.find(arg1, "!dkp") == 1 or string.find(arg1, "！dkp") == 1) and core.IsOfficer == true then
 			CommDKP_CHAT_MSG_WHISPER(arg1, ...)
 		end
 	elseif event == "UPDATE_INSTANCE_INFO" then
@@ -1057,10 +1096,10 @@ function CommDKP_OnEvent(self, event, arg1, ...)
 		CommDKP:CheckOfficer()
 		if core.IsOfficer then
 			arg1 = strlower(arg1)
-			if (core.BidInProgress or string.find(arg1, "!dkp") == 1 or string.find(arg1, "！dkp") == 1) and core.DB.modes.channels.guild then
-				CommDKP_CHAT_MSG_WHISPER(arg1, ...)
-			elseif string.find(arg1, "!standby") == 1 and core.StandbyActive then
+			if string.find(arg1, "!standby") == 1 and (core.StandbyActive or core.RaidInProgress) then
 				CommDKP_Standby_Handler(arg1, ...)
+			elseif ((core.BidInProgress and core.DB.modes.channels.guild) or string.find(arg1, "!dkp") == 1 or string.find(arg1, "！dkp") == 1) and core.DB.modes.channels.guild then
+				CommDKP_CHAT_MSG_WHISPER(arg1, ...)
 			end
 		end
 	--elseif event == "CHAT_MSG_SYSTEM" then
@@ -1075,6 +1114,13 @@ function CommDKP_OnEvent(self, event, arg1, ...)
 			core.LastGroupSize = 0
 		end
 		RestoreRaidSessionState(false)
+		if core.RaidInProgress and IsInRaid and IsInRaid() then
+			local canLead = (CommDKP.IsDesignatedDKPLogger and CommDKP:IsDesignatedDKPLogger()) or CommDKP:CheckRaidLeader()
+			if canLead and CommDKP.CheckInCurrentRaidToStandby then
+				CommDKP:CheckInCurrentRaidToStandby(true)
+			end
+		end
+		if CommDKP.RefreshCheckedInUI then CommDKP:RefreshCheckedInUI() end
 		local ui = CommDKP:GetMainWindow()
 		if ui and ui:IsShown() then
 			if core.CurSubView == "raid" then

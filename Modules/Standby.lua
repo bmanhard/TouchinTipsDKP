@@ -178,40 +178,34 @@ function CommDKP_Standby_Handler(text, ...)
 	name = CommDKP:ResolveRosterName(name) or CommDKP:NormalizeName(name) or name	-- AD-15.4 / AD-9.6
 
 	if string.find(text, "!standby") == 1 and CommDKP:CanManage("standby.edit") then
+		local isLogger = (CommDKP.IsDesignatedDKPLogger and CommDKP:IsDesignatedDKPLogger()) or CommDKP:CheckRaidLeader()
+		if not isLogger then return end
+
 		cmd = tostring(CMD_Handler(text))
+		local named = cmd and strtrim(cmd) ~= "nil" and strtrim(cmd) ~= ""
+		local target = named and strtrim(cmd) or name
 
-		if cmd and strtrim(cmd) ~= "nil" and strtrim(cmd) ~= "" then
-			-- if it's !standby *name*
-			cmd = strtrim(cmd)											-- keep the inner First/Last space
-			cmd = CommDKP:ResolveRosterName(cmd) or cmd
-			local search = CommDKP:Table_Search(CommDKP:GetTable(CommDKP_DKPTable, true), cmd, "player")
-			local verify = CommDKP:Table_Search(CommDKP:GetTable(CommDKP_Standby, true), cmd, "player")
-			if search then cmd = CommDKP:GetTable(CommDKP_DKPTable, true)[search[1][1]].player end  -- canonical casing in the reply
+		local ok, status, resolvedName = CommDKP:CheckInPlayerToStandby(target, nil, true)
+		local display = resolvedName or target
 
-			if search and not verify then
-				table.insert(CommDKP:GetTable(CommDKP_Standby, true), CommDKP:GetTable(CommDKP_DKPTable, true)[search[1][1]])
-				response = "TouchinTips DKP: "..cmd.." "..L["STANDBYWHISPERRESP1"]
-			elseif search and verify then
-				response = "TouchinTips DKP: "..cmd.." "..L["STANDBYWHISPERRESP2"]
+		if named then
+			if ok and status == "added" then
+				response = "TouchinTips DKP: "..display.." "..L["STANDBYWHISPERRESP1"]
+			elseif ok and status == "already" then
+				response = "TouchinTips DKP: "..display.." "..L["STANDBYWHISPERRESP2"]
 			else
-				response = "TouchinTips DKP: "..cmd.." "..L["STANDBYWHISPERRESP3"];
+				response = "TouchinTips DKP: "..display.." "..L["STANDBYWHISPERRESP3"]
 			end
 		else
-			-- if it's just !standby
-			local search = CommDKP:Table_Search(CommDKP:GetTable(CommDKP_DKPTable, true), name, "player")
-			local verify = CommDKP:Table_Search(CommDKP:GetTable(CommDKP_Standby, true), name, "player")
-
-			if search and not verify then
-				table.insert(CommDKP:GetTable(CommDKP_Standby, true), CommDKP:GetTable(CommDKP_DKPTable, true)[search[1][1]])
+			if ok and status == "added" then
 				response = "TouchinTips DKP: "..L["STANDBYWHISPERRESP4"]
-			elseif search and verify then
+			elseif ok and status == "already" then
 				response = "TouchinTips DKP: "..L["STANDBYWHISPERRESP5"]
 			else
-				response = "TouchinTips DKP: "..L["STANDBYWHISPERRESP6"];
+				response = "TouchinTips DKP: "..L["STANDBYWHISPERRESP6"]
 			end
 		end
-		if CommDKP:CheckRaidLeader() then 						 -- only raid leader responds to add.
-			CommDKP:SendChat(response, "WHISPER", nil, name)
-		end
+
+		CommDKP:SendChat(response, "WHISPER", nil, name)
 	end
 end

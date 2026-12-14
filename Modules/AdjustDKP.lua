@@ -704,7 +704,7 @@ function CommDKP:AdjustDKPTab_Create()
 
 	    -- Read-only guidance caption (replaces the 5 rule-mutating controls)
 	    local rtCaption = W.CreateCaption(rBody,
-	    	"Click Initialize Raid during Main 20-Man DKP raids to arm automatic +10 Boss Kill DKP (100% Bench/Standby included). Leave off during Onyxia, JV 20-Man, and 10-Mans.", 6)
+	    	"Click Initialize Raid at Main 20-Man start: snapshots everyone in raid + bench (!standby in /g or whisper, or right-click -> Standby) so every checked-in player gets +10 DKP per boss kill even as players rotate in/out. End Raid clears the list.", 6)
 	    rtCaption:SetWidth(RT_INNER)
 	    rtCaption:SetPoint("TOPLEFT", well, "BOTTOMLEFT", 0, -10)
 	    CommDKP.ConfigTab2.RaidTimerContainer.RuleCaption = rtCaption
@@ -873,13 +873,72 @@ function CommDKP:AdjustDKPTab_Create()
 		CommDKP.ConfigTab2.RaidTimerContainer.StandbyInclude:SetChecked(true)
 		CommDKP.ConfigTab2.RaidTimerContainer.StandbyInclude:Hide()
 
+		-- Checked-in tonight status + View Checked-In / Call !standby controls
+		local rtc = CommDKP.ConfigTab2.RaidTimerContainer
+		rtc.CheckInStatus = W.CreateText(rBody, "caption", "Checked-In: 0 (0 in raid · 0 bench)", "LEFT", "gold")
+		rtc.CheckInStatus:SetPoint("TOPLEFT", rtc.StartTimer, "BOTTOMLEFT", 0, -14)
+		rtc.CheckInStatus:SetWidth(RT_INNER)
+
+		rtc.ViewCheckedInBtn = self:CreateButton("TOPLEFT", rtc.CheckInStatus, "BOTTOMLEFT", 0, -8, "View Checked-In")
+		rtc.ViewCheckedInBtn:SetSize(HALF, W.H)
+		W.StyleButton(rtc.ViewCheckedInBtn)
+		rtc.ViewCheckedInBtn:SetScript("OnClick", function()
+			CommDKP:ViewLimited(true, true)
+		end)
+		rtc.ViewCheckedInBtn:SetScript("OnEnter", function(self)
+			GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+			GameTooltip:SetText("View Checked-In Roster", 1, 0.82, 0)
+			GameTooltip:AddLine("Filters the left DKP table to everyone currently in the raid plus everyone checked in on Standby for tonight.", 1, 1, 1, true)
+			GameTooltip:Show()
+		end)
+		rtc.ViewCheckedInBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
+		rtc.CallStandbyBtn = self:CreateButton("LEFT", rtc.ViewCheckedInBtn, "RIGHT", 6, 0, "Call !standby")
+		rtc.CallStandbyBtn:SetSize(HALF, W.H)
+		W.StyleButton(rtc.CallStandbyBtn)
+		rtc.CallStandbyBtn:SetScript("OnClick", function()
+			CommDKP:CheckOfficer()
+			if not core.IsOfficer then
+				CommDKP:Print(L["NOPERMISSION"])
+				return
+			end
+			if CommDKP.CheckInCurrentRaidToStandby then
+				CommDKP:CheckInCurrentRaidToStandby("force")
+			end
+			core.StandbyActive = true
+			if IsInGuild() and CommDKP.SendGuildChat then
+				CommDKP:SendGuildChat("TouchinTips DKP: Bench check-in open! Whisper !standby (or type !standby in /g) to be on tonight's Standby list (+10 DKP per boss kill).", CommDKP.PRM and CommDKP.PRM.GM_CTX)
+			else
+				CommDKP:Print("Bench check-in open (!standby enabled).")
+			end
+			if CommDKP.RefreshCheckedInUI then CommDKP:RefreshCheckedInUI() end
+		end)
+		rtc.CallStandbyBtn:SetScript("OnEnter", function(self)
+			GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+			GameTooltip:SetText("Call Bench !standby Check-In", 1, 0.82, 0)
+			GameTooltip:AddLine("Checks in the current raid, keeps !standby open, and announces bench check-in instructions in Guild chat.", 1, 1, 1, true)
+			GameTooltip:Show()
+		end)
+		rtc.CallStandbyBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
+		function CommDKP:RefreshCheckedInUI()
+			local box = CommDKP.ConfigTab2 and CommDKP.ConfigTab2.RaidTimerContainer
+			if not (box and box.CheckInStatus and CommDKP.GetCheckedInCounts) then return end
+			local total, inRaid, onBench = CommDKP:GetCheckedInCounts()
+			box.CheckInStatus:SetText(("Checked-In: %d (%d in raid · %d bench)"):format(total, inRaid, onBench))
+		end
+
 		-- §12.2.12 warning note (Touchin Tips locked rules reminder)
 		CommDKP.ConfigTab2.RaidTimerContainer.TimerWarning = W.CreateWarnNote(rBody,
-			"Only the Raid Leader distributes automatic Boss Kill DKP (+10) while the raid timer is active.")
+			"Designated Officer distributes automatic +10 Boss Kill DKP while the raid timer is active. Everyone checked in on Standby stays covered through End Raid.")
 	    CommDKP.ConfigTab2.RaidTimerContainer.TimerWarning:SetPoint("BOTTOMLEFT", rBody, "BOTTOMLEFT", W.PAD, W.PAD);
 	    CommDKP.ConfigTab2.RaidTimerContainer.TimerWarning:SetPoint("BOTTOMRIGHT", rBody, "BOTTOMRIGHT", -W.PAD, W.PAD);
 	    CommDKP.ConfigTab2.RaidTimerContainer.TimerWarning:SetHeight(80)       -- refit once the text has a width (OnShow)
-	    CommDKP.ConfigTab2.RaidTimerContainer:HookScript("OnShow", function(self) self.TimerWarning:Fit() end)
+	    CommDKP.ConfigTab2.RaidTimerContainer:HookScript("OnShow", function(self)
+	    	self.TimerWarning:Fit()
+	    	CommDKP:RefreshCheckedInUI()
+	    end)
+	    CommDKP:RefreshCheckedInUI()
 	    RaidTimerPopout_Create()
 
 	-- AD-20.3.2 (BR-13.3.4/13.3.5): size the Manual Adjustment card from the caption's rendered height so the

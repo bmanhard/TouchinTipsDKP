@@ -1831,6 +1831,10 @@ function runLuaSubset(source, globalEnv = {}) {
       }
       return t;
     },
+    string: {
+      lower: (s) => String(s ?? "").toLowerCase(),
+      upper: (s) => String(s ?? "").toUpperCase(),
+    },
     pairs: (t) => Object.entries(t || {}).filter(([, v]) => v !== undefined),
     ipairs: (t) => {
       const out = [];
@@ -1948,6 +1952,18 @@ function runLuaSubset(source, globalEnv = {}) {
       }
       case "methodCall": {
         const obj = evalExpr(expr.obj, scope);
+        if (typeof obj === "string") {
+          const args = unpackList(expr.args, scope);
+          if (expr.method === "lower") return obj.toLowerCase();
+          if (expr.method === "upper") return obj.toUpperCase();
+          if (expr.method === "gsub") {
+            const pat = String(args[0] ?? "");
+            const rep = String(args[1] ?? "");
+            if (pat === "^%s+") return obj.replace(/^\s+/, rep);
+            if (pat === "%s+$") return obj.replace(/\s+$/, rep);
+            return obj.split(pat).join(rep);
+          }
+        }
         const fn = obj && obj[expr.method];
         if (typeof fn !== "function") throw new Error(`Attempt to call missing method '${expr.method}'`);
         const args = unpackList(expr.args, scope);
@@ -2391,6 +2407,113 @@ runCheck("10. Locked Touchin Tips baselines & UI lockdown", () => {
   assert.ok(initSrc.includes('["Mount Hyjal"] = "Hyjal Summit"'), "init.lua missing Mount Hyjal -> Hyjal Summit mapping");
   assert.ok(initSrc.includes("ENCOUNTER_END") && initSrc.includes("ProcessBossKillEvent(arg1, encounterName)"), "init.lua missing ENCOUNTER_END ProcessBossKillEvent fallback");
   assert.ok(initSrc.includes("RestoreRaidSessionState") && initSrc.includes('StaticPopupDialogs["TTDKP_HYJAL_MODE"]'), "init.lua missing RaidSession recovery or TTDKP_HYJAL_MODE prompt");
+
+  // 10G) Persistent Raid-Start Check-In & Bench Rotation (never prune CommDKP_Standby mid-raid)
+  const autoAwardSrc = fs.readFileSync(path.join(REPO_ROOT, "Modules", "AutoAward.lua"), "utf8");
+  const raidTimerSrc = fs.readFileSync(path.join(REPO_ROOT, "Modules", "RaidTimer.lua"), "utf8");
+  assert.ok(
+    !autoAwardSrc.includes("table.remove(CommDKP:GetTable(CommDKP_Standby") &&
+      !autoAwardSrc.includes("table.remove(standbyTbl"),
+    "AutoAward.lua must NOT prune players from CommDKP_Standby mid-raid"
+  );
+  assert.ok(
+    !raidTimerSrc.includes("table.remove(CommDKP:GetTable(CommDKP_Standby") &&
+      !raidTimerSrc.includes("table.remove(standbyTbl"),
+    "RaidTimer.lua must NOT prune players from CommDKP_Standby mid-raid"
+  );
+  assert.ok(
+    !initSrc.includes('UnregisterEvent("CHAT_MSG_GUILD")') &&
+      !initSrc.includes('UnregisterEvent("CHAT_MSG_WHISPER")'),
+    "init.lua must keep CHAT_MSG_GUILD and CHAT_MSG_WHISPER registered for !standby check-ins"
+  );
+  assert.ok(
+    initSrc.includes('["checkin"]') && initSrc.includes('["standby"]'),
+    "init.lua missing /dkp checkin & /dkp standby commands"
+  );
+
+  // Headless execution of persistent check-in & rotation counts
+  const wipeHelperSrc = extractLuaFunctionBody(coreSrc, /local function WipeTableContents\(/);
+  const findRowHelperSrc = extractLuaFunctionBody(coreSrc, /local function FindRowIndexCaseInsensitive\(/);
+  const checkInOneSrc = extractLuaFunctionBody(coreSrc, /function CommDKP:CheckInPlayerToStandby\(/);
+  const checkInRaidSrc = extractLuaFunctionBody(coreSrc, /function CommDKP:CheckInCurrentRaidToStandby\(/);
+  const clearStandbySrc = extractLuaFunctionBody(coreSrc, /function CommDKP:ClearCheckedInStandby\(/);
+  const countsSrc = extractLuaFunctionBody(coreSrc, /function CommDKP:GetCheckedInCounts\(/);
+
+  const initialRaid = Array.from({ length: 20 }, (_, i) => `Raider${i + 1}`);
+  const benchNames = ["Bench1", "Bench2", "Bench3", "Bench4"];
+  const allDkpNames = [...initialRaid, ...benchNames];
+  const dkpRows = {};
+  allDkpNames.forEach((n, idx) => {
+    dkpRows[idx + 1] = { player: n, class: "WARRIOR", dkp: 100, previous_dkp: 100, lifetime_gained: 100, lifetime_spent: 0 };
+  });
+
+  let activeRaidRoster = [...initialRaid];
+  const standbySent = [];
+  const ciEnv = {
+    core: {},
+    CommDKP_DKPTable: dkpRows,
+    CommDKP_Standby: {},
+    CommDKP: {
+      GetTable: (_self, tbl) => tbl,
+      NormalizeName: (_self, n) => n,
+      StripRealm: (_self, n) => n,
+      Sync: {
+        SendData: (_self, prefix, payload) => standbySent.push({ prefix, count: Object.keys(payload).length }),
+      },
+    },
+    IsInRaid: () => true,
+    IsInGuild: () => true,
+    GetRaidRosterInfo: (i) => {
+      const name = activeRaidRoster[i - 1];
+      if (!name) return undefined;
+      return name;
+    },
+    table: {
+      insert: (t, v) => {
+        const len = Object.keys(t).filter((k) => /^\d+$/.test(k)).length;
+        t[len + 1] = v;
+      },
+    },
+  };
+  const ciChunk = [
+    wipeHelperSrc,
+    findRowHelperSrc,
+    checkInOneSrc,
+    checkInRaidSrc,
+    clearStandbySrc,
+    countsSrc,
+    "function _getCounts()",
+    "  local total, inRaid, onBench, standbyTotal = CommDKP:GetCheckedInCounts()",
+    "  return { total = total, inRaid = inRaid, onBench = onBench, standbyTotal = standbyTotal }",
+    "end",
+  ].join("\n");
+  runLuaSubset(ciChunk, ciEnv);
+
+  // Raid start check-in of 20 raiders + 4 bench !standby check-ins
+  ciEnv.CommDKP.CheckInCurrentRaidToStandby(ciEnv.CommDKP, "force");
+  for (const b of benchNames) {
+    const res = ciEnv.CommDKP.CheckInPlayerToStandby(ciEnv.CommDKP, b, undefined, true);
+    assert.ok(res !== false, `Bench check-in failed for ${b}`);
+  }
+  let cts = ciEnv._getCounts();
+  assert.equal(cts.total, 24);
+  assert.equal(cts.inRaid, 20);
+  assert.equal(cts.onBench, 4);
+  assert.equal(cts.standbyTotal, 24);
+
+  // Rotate Raider1 out to bench and Bench1 into raid for Boss 2 — count stays 24 (neither pruned!)
+  activeRaidRoster = [...initialRaid.slice(1), "Bench1"];
+  ciEnv.CommDKP.CheckInCurrentRaidToStandby(ciEnv.CommDKP, true);
+  cts = ciEnv._getCounts();
+  assert.equal(cts.total, 24, "Rotation between raid and bench must preserve all 24 checked-in players");
+  assert.equal(cts.inRaid, 20);
+  assert.equal(cts.onBench, 4);
+  assert.equal(cts.standbyTotal, 24);
+
+  // End Raid clears Standby
+  ciEnv.CommDKP.ClearCheckedInStandby(ciEnv.CommDKP, true);
+  cts = ciEnv._getCounts();
+  assert.equal(cts.standbyTotal, 0, "End Raid must clear CommDKP_Standby");
 
   return "EnforceLockedBaselines & PlusOne.EnsureDB verified via headless Lua execution; UI/Bidding lockdown assertions passed";
 });
