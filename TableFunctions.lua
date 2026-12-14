@@ -1205,7 +1205,7 @@ function CommDKP:DKPTable_Update()
 	end
 
 	if core.RepairWorking then
-		print("[CommunityDKP] DKP Table Repair Started");
+		print("[TouchinTips DKP] DKP Table Repair Started");
 		for i=1, #CommDKP:GetTable(CommDKP_DKPTable, true) do
 			local record = CommDKP:GetTable(CommDKP_DKPTable, true)[i];
 			local bad = false;
@@ -1219,7 +1219,7 @@ function CommDKP:DKPTable_Update()
 				tremove(core.WorkingTable, i)
 			end
 		end
-		print("[CommunityDKP] DKP Table Repair Complete");
+		print("[TouchinTips DKP] DKP Table Repair Complete");
 		core.RepairWorking = false;
 	end
 

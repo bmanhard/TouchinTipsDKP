@@ -378,7 +378,7 @@ function CommDKP.Sync:SendData(prefix, data, target, targetTeam, prio)
 
   --AceComm Communication doesn't work if the prefix is longer than 15.  And if sucks if you try.
   if #prefix > 15 then
-    CommDKP:Print("CommunityDKP Error: Prefix ["..prefix.."] is longer than 15. Please shorten.");
+    CommDKP:Print("TouchinTips DKP Error: Prefix ["..prefix.."] is longer than 15. Please shorten.");
     return;
   end
 
@@ -561,7 +561,7 @@ function CommDKP:AllTabsSend(prefix, commObject, channel)
   local _prefix = prefix or "CommDKPAllTabs";
 
   if channel then -- check if we are targeting specific player
-    print("[CommunityDKP] COMMS: You started Full Broadcast for team "..CommDKP:GetTeamName(CommDKP:GetCurrentTeamIndex()).." to player "..channel);
+    print("[TouchinTips DKP] COMMS: You started Full Broadcast for team "..CommDKP:GetTeamName(CommDKP:GetCurrentTeamIndex()).." to player "..channel);
     local wPacket = CommDKP.Sync:ToPrintSafePacket(commObject)   -- AD-34.2 (G-26.2)
     CommDKP.Sync:SendCommMessage(prefix, wPacket, "WHISPER", channel, "NORMAL", CommDKP_BroadcastFull_Callback, channel);
   else
@@ -750,7 +750,7 @@ function CommDKP:AllTabsReceived(commObject, sender)   -- AD-15.5(a)
     CommDKP:StatusVerify_Update();
   end
   
-  print("[CommunityDKP] COMMS: Full broadcast receive finished for team "..CommDKP:GetTeamName(commObject.CurrentTeam));
+  print("[TouchinTips DKP] COMMS: Full broadcast receive finished for team "..CommDKP:GetTeamName(commObject.CurrentTeam));
   -- AD-30.1.3(b) (F-7): outside the popup branch, so it also runs when the user declines.
   CommDKP:QueueTalentSend("broadcast")
   CommDKP:CommTrace("RECV CommDKPAllTabs from=%s: officer copy of my meta=%s -> re-send queued", tostring(sender), selfState)
@@ -766,7 +766,7 @@ function CommDKP:MergeSend(prefix, commObject, channel)
   local _prefix = prefix or "CommDKPMerge";
 
   if channel then -- check if we are targeting specific player
-    print("[CommunityDKP] COMMS: You started 2-week broadcast for team "..CommDKP:GetTeamName(CommDKP:GetCurrentTeamIndex()).." to player "..channel);
+    print("[TouchinTips DKP] COMMS: You started 2-week broadcast for team "..CommDKP:GetTeamName(CommDKP:GetCurrentTeamIndex()).." to player "..channel);
     local wPacket = CommDKP.Sync:ToPrintSafePacket(commObject)   -- AD-34.2 (G-26.2)
     CommDKP.Sync:SendCommMessage(prefix, wPacket, "WHISPER", channel, "NORMAL", CommDKP_BroadcastFull_Callback, channel);
   else
@@ -1425,15 +1425,15 @@ function CommDKP:PreBroadReceived(commObject, sender)
 
   if CommDKP:IsSelf(sender) then   -- AD-36.6.1 (BR-28.18, CM-18)
     if commObject.Data == "CommDKPAllTabs" then
-      print("[CommunityDKP] COMMS: You started Full Broadcast for team "..CommDKP:GetTeamName(commObject.CurrentTeam));
+      print("[TouchinTips DKP] COMMS: You started Full Broadcast for team "..CommDKP:GetTeamName(commObject.CurrentTeam));
     elseif commObject.Data == "CommDKPMerge" then
-      print("[CommunityDKP] COMMS: You started 2-week broadcast for team "..CommDKP:GetTeamName(commObject.CurrentTeam));
+      print("[TouchinTips DKP] COMMS: You started 2-week broadcast for team "..CommDKP:GetTeamName(commObject.CurrentTeam));
     end
   else
     if commObject.Data == "CommDKPAllTabs" then
-      print("[CommunityDKP] COMMS: Full broadcast started by "..sender.." for team "..CommDKP:GetTeamName(commObject.CurrentTeam));
+      print("[TouchinTips DKP] COMMS: Full broadcast started by "..sender.." for team "..CommDKP:GetTeamName(commObject.CurrentTeam));
     elseif commObject.Data == "CommDKPMerge" then
-      print("[CommunityDKP] COMMS: 2-week merge broadcast started by "..sender.." for team "..CommDKP:GetTeamName(commObject.CurrentTeam));
+      print("[TouchinTips DKP] COMMS: 2-week merge broadcast started by "..sender.." for team "..CommDKP:GetTeamName(commObject.CurrentTeam));
     end
   end
 end

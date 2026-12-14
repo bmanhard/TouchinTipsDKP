@@ -131,7 +131,7 @@ function CommDKP:ExplainWindowUnavailable()
 	if core.InitError then
 		CommDKP:PrintAlways(L["UI_BUILD_FAILED"] or "The window failed to build. Type /reload. If it keeps happening, report it to the addon author.")
 	else
-		CommDKP:PrintAlways(L["UI_NOT_READY"] or "CommunityDKP Forever is still loading. Try again in a few seconds.")
+		CommDKP:PrintAlways(L["UI_NOT_READY"] or "TouchinTips DKP is still loading. Try again in a few seconds.")
 	end
 end
 
@@ -345,12 +345,12 @@ function CommDKP:SortDKPTable(id, reset)        -- reorganizes core.WorkingTable
 		end
 		-- Validate Data and Fix Discrepencies
 		if a[button.Id] == nil then
-			print("[CommunityDKP] Bad DKP Player Record Found: "..a.player)
+			print("[TouchinTips DKP] Bad DKP Player Record Found: "..a.player)
 			core.RepairWorking = true;
 			return false;
 		end
 		if b[button.Id] == nil then
-			print("[CommunityDKP] Bad DKP Player Record Found: "..b.player)
+			print("[TouchinTips DKP] Bad DKP Player Record Found: "..b.player)
 			core.RepairWorking = true;
 			return false;
 		end

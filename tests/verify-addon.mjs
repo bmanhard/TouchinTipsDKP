@@ -195,6 +195,25 @@ runCheck("2. Zero stale CommunityDKPForever asset/template refs", () => {
       label: "CommunityDKPButtonHighlightTexture",
       re: /\bCommunityDKPButtonHighlightTexture\b/,
     },
+    {
+      label: "[CommunityDKP] print prefix",
+      re: /\[CommunityDKP(?:\s+Forever)?(?:\s+Self-Test)?\]/i,
+    },
+    {
+      label: "Colored CommunityDKP: chat prefix",
+      re: /\|cff[0-9a-fA-F%s]*CommunityDKP:/,
+    },
+    {
+      label: "Settings panel.name CommunityDKP",
+      re: /panel\.name\s*=\s*"CommunityDKP/,
+    },
+    {
+      label: '"CommunityDKP:" string literal',
+      re: /"CommunityDKP(?:\s+Forever)?:\s/,
+      allow: (rel, line) =>
+        (rel === "init.lua" || rel === "Modules/Standby.lua") &&
+        line.includes("strfind(msg,"),
+    },
   ];
 
   const sourceFiles = walkFiles(
@@ -209,7 +228,7 @@ runCheck("2. Zero stale CommunityDKPForever asset/template refs", () => {
     const lines = text.split(/\r?\n/);
     for (let i = 0; i < lines.length; i++) {
       for (const p of stalePatterns) {
-        if (p.re.test(lines[i])) {
+        if (p.re.test(lines[i]) && !(p.allow && p.allow(f.rel, lines[i]))) {
           hits.push(`${f.rel}:${i + 1} (${p.label})`);
         }
       }

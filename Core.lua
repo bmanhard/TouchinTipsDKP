@@ -676,7 +676,7 @@ function CommDKP:RepairIdentityBuckets()
 					if existing == nil or (type(existing) == "table" and next(existing) == nil) then
 						sv[realKey][realGuild] = bad[gKey]; bad[gKey] = nil
 					else
-						CommDKP:PrintAlways("CommunityDKP Forever: "..tblName.." already has data for this guild; stale '-' bucket kept.")
+						CommDKP:PrintAlways(tblName.." already has data for this guild; stale '-' bucket kept.")
 					end
 				end
 			end
@@ -884,10 +884,10 @@ function CommDKP:FormatTime(time)
 	return str;
 end
 
-function CommDKP:Print(...)        --print function to add "CommunityDKP:" to the beginning of print() outputs.
+function CommDKP:Print(...)        --print function to add "TouchinTips DKP:" to the beginning of print() outputs.
 	if core.DB == nil or not core.DB.defaults.SuppressNotifications then
 		local defaults = CommDKP:GetThemeColor();
-		local prefix = string.format("|cff%s%s|r|cff%s", defaults[1].hex:upper(), "CommunityDKP:", defaults[2].hex:upper());
+		local prefix = string.format("|cff%s%s|r|cff%s", defaults[1].hex:upper(), "TouchinTips DKP:", defaults[2].hex:upper());
 		local suffix = "|r";
 
 		for i = 1, NUM_CHAT_WINDOWS do
@@ -909,9 +909,9 @@ function CommDKP:PrintAlways(...)
 	local text = strjoin(" ", tostringall(...))
 	local okC, msg = pcall(function()
 		local c = CommDKP:GetThemeColor()
-		return string.format("|cff%sCommunityDKP:|r|cff%s %s|r", c[1].hex:upper(), c[2].hex:upper(), text)
+		return string.format("|cff%sTouchinTips DKP:|r|cff%s %s|r", c[1].hex:upper(), c[2].hex:upper(), text)
 	end)
-	if not okC then msg = "|cff00cc66CommunityDKP:|r " .. text end
+	if not okC then msg = "|cff00cc66TouchinTips DKP:|r " .. text end
 	local sent = false
 	if core.DB and core.DB.defaults and core.DB.defaults.ChatFrames then
 		for i = 1, NUM_CHAT_WINDOWS do

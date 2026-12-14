@@ -131,7 +131,7 @@ local function TeamWhisper(text, sender)
 		end
 	end
 
-	local response = "CommunityDKP: "..(named and (rowName or arg).." " or "")..L[resp]
+	local response = "TouchinTips DKP: "..(named and (rowName or arg).." " or "")..L[resp]
 	CommDKP:SendChat(response, "WHISPER", nil, CommDKP:NormalizeName(sender) or sender)
 end
 
@@ -160,7 +160,7 @@ end
 ChatFrame_AddMessageEventFilter("CHAT_MSG_WHISPER_INFORM", function(self, event, msg, ...)		-- suppresses outgoing whisper responses to limit spam
 	if issecretvalue and issecretvalue(msg) then return false end
 	if core.StandbyActive and core.DB and core.DB.defaults.SuppressTells then
-		if type(msg) == "string" and strfind(msg, "CommunityDKP: ", 1, true) then
+		if type(msg) == "string" and (strfind(msg, "TouchinTips DKP: ", 1, true) == 1 or strfind(msg, "CommunityDKP: ", 1, true) == 1) then
 			return true
 		end
 	end
@@ -190,11 +190,11 @@ function CommDKP_Standby_Handler(text, ...)
 
 			if search and not verify then
 				table.insert(CommDKP:GetTable(CommDKP_Standby, true), CommDKP:GetTable(CommDKP_DKPTable, true)[search[1][1]])
-				response = "CommunityDKP: "..cmd.." "..L["STANDBYWHISPERRESP1"]
+				response = "TouchinTips DKP: "..cmd.." "..L["STANDBYWHISPERRESP1"]
 			elseif search and verify then
-				response = "CommunityDKP: "..cmd.." "..L["STANDBYWHISPERRESP2"]
+				response = "TouchinTips DKP: "..cmd.." "..L["STANDBYWHISPERRESP2"]
 			else
-				response = "CommunityDKP: "..cmd.." "..L["STANDBYWHISPERRESP3"];
+				response = "TouchinTips DKP: "..cmd.." "..L["STANDBYWHISPERRESP3"];
 			end
 		else
 			-- if it's just !standby
@@ -203,11 +203,11 @@ function CommDKP_Standby_Handler(text, ...)
 
 			if search and not verify then
 				table.insert(CommDKP:GetTable(CommDKP_Standby, true), CommDKP:GetTable(CommDKP_DKPTable, true)[search[1][1]])
-				response = "CommunityDKP: "..L["STANDBYWHISPERRESP4"]
+				response = "TouchinTips DKP: "..L["STANDBYWHISPERRESP4"]
 			elseif search and verify then
-				response = "CommunityDKP: "..L["STANDBYWHISPERRESP5"]
+				response = "TouchinTips DKP: "..L["STANDBYWHISPERRESP5"]
 			else
-				response = "CommunityDKP: "..L["STANDBYWHISPERRESP6"];
+				response = "TouchinTips DKP: "..L["STANDBYWHISPERRESP6"];
 			end
 		end
 		if CommDKP:CheckRaidLeader() then 						 -- only raid leader responds to add.

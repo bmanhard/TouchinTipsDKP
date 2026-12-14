@@ -27,7 +27,7 @@ function CommDKP:OpenOptionsTab()
 end
 
 local panel = CreateFrame("Frame")
-panel.name = "CommunityDKP Forever"
+panel.name = "TouchinTips DKP"
 
 local title = panel:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
 title:SetPoint("TOPLEFT", 16, -16)

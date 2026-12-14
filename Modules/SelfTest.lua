@@ -340,5 +340,5 @@ function CommDKP:RunSelfTest()
   end
 
   local color = failed == 0 and "|cff00ff00" or "|cffff0000"
-  Out(string.format("%s[CommunityDKP Forever Self-Test] %d/%d checks PASSED (%d failed)|r", color, passed, #checks, failed))
+  Out(string.format("%s[TouchinTips DKP Self-Test] %d/%d checks PASSED (%d failed)|r", color, passed, #checks, failed))
 end

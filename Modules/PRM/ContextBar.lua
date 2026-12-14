@@ -198,8 +198,8 @@ local function TeamROReason(team)
 end
 
 local function ROText(why)
-	if why == "upgraded" then return L["CTEAM_ARCH_V2"] or "This team was upgraded by CommunityDKP Forever v2.0.0, so it is read-only in this version. Update to v2 to edit it." end
-	if why == "unknown" then return L["CTEAM_ARCH_UNKNOWN"] or "This team was saved by a newer version of CommunityDKP Forever, so it is read-only in this version. Update the addon to edit it." end
+	if why == "upgraded" then return L["CTEAM_ARCH_V2"] or "This team was upgraded by TouchinTips DKP v2.0.0, so it is read-only in this version. Update to v2 to edit it." end
+	if why == "unknown" then return L["CTEAM_ARCH_UNKNOWN"] or "This team was saved by a newer version of TouchinTips DKP, so it is read-only in this version. Update the addon to edit it." end
 	return nil
 end
 

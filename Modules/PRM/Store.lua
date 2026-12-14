@@ -271,7 +271,7 @@ function Store:AnnounceReadOnly(key)
 	announced = true
 	local L = core.L or {}
 	if self.readOnly then
-		CommDKP:Print(L["PRM_STORE_READONLY_LOGIN"] or "Community Teams data was saved by a newer version of CommunityDKP Forever and is read-only here. Update the addon.")
+		CommDKP:Print(L["PRM_STORE_READONLY_LOGIN"] or "Community Teams data was saved by a newer version of TouchinTips DKP and is read-only here. Update the addon.")
 		return
 	end
 	local e = self:GetCharEntry(key)
@@ -282,7 +282,7 @@ function Store:AnnounceReadOnly(key)
 		end
 	end
 	if n > 0 then
-		local fmt = L["PRM_TEAMS_READONLY_LOGIN"] or "Community Teams: %d team(s) were upgraded by CommunityDKP Forever v2.0.0 and are read-only in this version. Update to v2 to edit them."
+		local fmt = L["PRM_TEAMS_READONLY_LOGIN"] or "Community Teams: %d team(s) were upgraded by TouchinTips DKP v2.0.0 and are read-only in this version. Update to v2 to edit them."
 		CommDKP:Print(fmt:format(n))
 	end
 end

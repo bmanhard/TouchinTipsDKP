@@ -513,20 +513,20 @@ local function WhisperTeamDKP(PRM, name, cmd)
   local function reply(line) CommDKP:SendChat(line, "WHISPER", nil, name) end
 
   if not own and not SharesOthers(team) then            -- the same line whether or not the target exists
-    reply((L.PRMDKP_PRIVATE or "CommunityDKP: %s does not share other players' DKP."):format(TeamLabel(team)))
+    reply((L.PRMDKP_PRIVATE or "TouchinTips DKP: %s does not share other players' DKP."):format(TeamLabel(team)))
     return
   end
   if not row then
-    reply("CommunityDKP: "..L["PLAYERNOTFOUND"])
+    reply("TouchinTips DKP: "..L["PLAYERNOTFOUND"])
     return
   end
-  reply((L.PRMDKP_HAS or "CommunityDKP: %s has %s DKP in %s."):format(
+  reply((L.PRMDKP_HAS or "TouchinTips DKP: %s has %s DKP in %s."):format(
     W.StripEscapes(row.player), tostring(CommDKP_round(row.dkp, core.DB.modes.rounding)), TeamLabel(team)))
   if own and CommDKP.RollRules.IsRollCapture(core.DB.modes) then
-    reply("CommunityDKP: "..RollRangeText(row.dkp))
+    reply("TouchinTips DKP: "..RollRangeText(row.dkp))
   end
   for _, other in ipairs(OtherTeamBalances(PRM, ctx.teamId, target, own)) do
-    reply((L.PRMDKP_OTHERTEAM or "CommunityDKP: [%s] %s DKP."):format(other.name, tostring(other.dkp)))
+    reply((L.PRMDKP_OTHERTEAM or "TouchinTips DKP: [%s] %s DKP."):format(other.name, tostring(other.dkp)))
   end
 end
 
@@ -551,8 +551,8 @@ function CommDKP:WhisperAvailableDKP(name, cmd)
     local search = CommDKP:Table_Search(CommDKP:GetTable(CommDKP_DKPTable, true, teamIndex), cmd, "player")
 
     if search and not playerFound then
-      -- CommunityDKP: Kyliee
-      local playerResponse = "CommunityDKP: "..CommDKP:GetTable(CommDKP_DKPTable, true, teamIndex)[search[1][1]].player;
+      -- TouchinTips DKP: Kyliee
+      local playerResponse = "TouchinTips DKP: "..CommDKP:GetTable(CommDKP_DKPTable, true, teamIndex)[search[1][1]].player;
       CommDKP:SendChat(playerResponse, "WHISPER", nil, name)
       playerFound = true;
     end
@@ -577,7 +577,7 @@ function CommDKP:WhisperAvailableDKP(name, cmd)
     end
   end
   if not playerFound then
-    response = "CommunityDKP: "..L["PLAYERNOTFOUND"]
+    response = "TouchinTips DKP: "..L["PLAYERNOTFOUND"]
     CommDKP:SendChat(response, "WHISPER", nil, name)
   end
   return;
@@ -963,7 +963,7 @@ local function StartBidding()
         end
       end
     end
-    if teamAuction and channelText == "" then channelText = L["BIDCHANNEL_ADDON"] or "the CommunityDKP bid window" end
+    if teamAuction and channelText == "" then channelText = L["BIDCHANNEL_ADDON"] or "the TouchinTips DKP bid window" end
 
     if CommDKP.RollRules.IsRollCapture(core.DB.modes) then
       CommDKP:SendChat(L["ROLLFOR"].." "..core.BiddingWindow.item:GetText().." ("..core.BiddingWindow.cost:GetText()..perc..")", "RAID_WARNING")

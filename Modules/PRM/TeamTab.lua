@@ -731,8 +731,8 @@ local function BuildLifecycleCard(pane)
 		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
 		local tip = L["CTEAM_NEED_COLEADER"] or "Grant a Co-Leader first."
 		if card.cdkpRO then
-			tip = card.cdkpRO == "unknown" and (L["CTEAM_ARCH_UNKNOWN"] or "This team was saved by a newer version of CommunityDKP Forever, so it is read-only in this version. Update the addon to edit it.")
-				or (L["CTEAM_ARCH_V2"] or "This team was upgraded by CommunityDKP Forever v2.0.0, so it is read-only in this version. Update to v2 to edit it.")
+			tip = card.cdkpRO == "unknown" and (L["CTEAM_ARCH_UNKNOWN"] or "This team was saved by a newer version of TouchinTips DKP, so it is read-only in this version. Update the addon to edit it.")
+				or (L["CTEAM_ARCH_V2"] or "This team was upgraded by TouchinTips DKP v2.0.0, so it is read-only in this version. Update to v2 to edit it.")
 		end
 		GameTooltip:SetText(tip, 1, 0.82, 0, 1, true)
 		GameTooltip:Show()
@@ -775,8 +775,8 @@ local function FillLifecycle(card, teamId, team)
 	local note
 	if ro then
 		local why = PRM.Store:TeamReadOnlyReason(team)
-		note = why == "unknown" and (L["CTEAM_ARCH_UNKNOWN"] or "This team was saved by a newer version of CommunityDKP Forever, so it is read-only in this version. Update the addon to edit it.")
-			or (L["CTEAM_ARCH_V2"] or "This team was upgraded by CommunityDKP Forever v2.0.0, so it is read-only in this version. Update to v2 to edit it.")
+		note = why == "unknown" and (L["CTEAM_ARCH_UNKNOWN"] or "This team was saved by a newer version of TouchinTips DKP, so it is read-only in this version. Update the addon to edit it.")
+			or (L["CTEAM_ARCH_V2"] or "This team was upgraded by TouchinTips DKP v2.0.0, so it is read-only in this version. Update to v2 to edit it.")
 	elseif archived then
 		note = L["CTEAM_DELETE_NOTE"] or "Only this computer. Never touches other members."
 	elseif member then

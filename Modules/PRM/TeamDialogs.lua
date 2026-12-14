@@ -1406,8 +1406,8 @@ local function WhisperText(teamId)
 	local team = PRM.Store:GetTeam(teamId)
 	local name = Plain(team and team.meta and team.meta.name)
 	local pattern = L["ROSTER_INVITE_WHISPER"]
-		or "CommunityDKP: I'm inviting you to the Community Team \"%s\". To join, install or update CommunityDKP "
-			.. "Forever (CurseForge), then whisper me and I'll invite you again. Or join our raid and accept the Join prompt."
+		or "TouchinTips DKP: I'm inviting you to the Community Team \"%s\". To join, install or update TouchinTips "
+			.. "DKP, then whisper me and I'll invite you again. Or join our raid and accept the Join prompt."
 	local text = pattern:format(name)
 	while #text > WHISPER_MAX_BYTES and name ~= "" do
 		name = Cut(name, Length(name) - 1)

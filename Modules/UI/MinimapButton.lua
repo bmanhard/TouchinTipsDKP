@@ -102,7 +102,7 @@ local function MenuInit(dd, level)
 	local b = CommDKP.MinimapButton
 	local function add(info) info.notCheckable = true; DD:UIDropDownMenu_AddButton(info, 1) end
 	local function act(id) return function() CommDKP:RunMinimapMenuAction(id, b) end end
-	add({ text = Loc("MINIMAPTT1", "CommunityDKP Forever"), isTitle = true })
+	add({ text = Loc("MINIMAPTT1", "TouchinTips DKP"), isTitle = true })
 	for _, row in ipairs(CommDKP:BuildMinimapMenuModel()) do
 		if row.id == "open" then
 			add({ text = Loc("MENU_OPEN", "Open DKP Window"), func = act("open") })
@@ -232,7 +232,7 @@ function CommDKP:CreateMinimapButton()   -- idempotent; layers / sizes / texture
 	b:SetScript("OnEnter", function(self)
 		if self.isDragging then return end
 		GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-		GameTooltip:SetText(Loc("MINIMAPTT1", "CommunityDKP Forever"), 1, 0.82, 0)
+		GameTooltip:SetText(Loc("MINIMAPTT1", "TouchinTips DKP"), 1, 0.82, 0)
 		GameTooltip:AddLine(Loc("MINIMAP_HINT_LEFT", "Left-click: Toggle DKP Window"), 1, 1, 1)
 		GameTooltip:AddLine(Loc("MINIMAP_HINT_RIGHT", "Right-click: Quick Menu"), 1, 1, 1)
 		GameTooltip:AddLine(Loc("MINIMAPTT3", "Drag: move"), 1, 1, 1)

@@ -282,7 +282,7 @@ CommDKP.Commands = {
         CommDKP:BidInterface_Toggle()           -- raiders: open their Submit Bid window
       end
     else
-      CommDKP:Print("CommunityDKP has not completed initialization.")
+      CommDKP:Print("TouchinTips DKP has not completed initialization.")
     end 
   end,
   ["repairtables"] = function(...)       -- test new features
@@ -349,7 +349,7 @@ CommDKP.Commands = {
         CommDKP:Print(L["NOPERMISSION"])
       end
     else
-      CommDKP:Print("CommunityDKP has not completed initialization.")
+      CommDKP:Print("TouchinTips DKP has not completed initialization.")
     end
   end,
   -- CDKP-042 (AD-47): /dkp lootmodes is the primary name; /dkp modes stays as a hidden alias.
@@ -553,7 +553,7 @@ ChatFrame_AddMessageEventFilter("CHAT_MSG_WHISPER_INFORM", function(self, event,
 			end
 		end
 	  
-		if strfind(msg, "CommunityDKP: ") == 1 then
+		if strfind(msg, "TouchinTips DKP: ", 1, true) == 1 or strfind(msg, "CommunityDKP: ", 1, true) == 1 then
 			return true
 		elseif strfind(msg, L["DKPAVAILABLE"]) ~= nil and strfind(msg, '%[') ~= nil and strfind(msg, '%]') ~= nil then
 			return true
@@ -855,7 +855,7 @@ function CommDKP_OnEvent(self, event, arg1, ...)
 					end
 				end
 			else
-				CommDKP:Print("Event ID: "..tostring(arg1).." - > "..tostring(boss_name).." Killed. Please report this Event ID at https://github.com/Vapok/CommunityDKPForever/issues to update raid event handlers.")
+				CommDKP:Print("Event ID: "..tostring(arg1).." - > "..tostring(boss_name).." Killed. Please report this Event ID at https://github.com/bmanhard/TouchinTipsDKP/issues to update raid event handlers.")
 			end
 		elseif inRaid then
 			core.DB.bossargs.LastKilledBoss = boss_name
@@ -1558,7 +1558,7 @@ function CommDKP:MonolithMigration()
 	end
 
 	-- MonolithDKP is up & running - CommunityDKP will not initialise
-	CommDKP:Print("Legacy MonolithDKP addon detected - please disable it to continue with CommunityDKP!")
+	CommDKP:Print("Legacy MonolithDKP addon detected - please disable it to continue with TouchinTips DKP!")
 	local activeCommunity = self:MonolithMigrationDbEntries("CommDKP") -- check if CommunityDKP already has table entries
 	local activeCommunitySchema = CommDKP_DB ~= nil and CommDKP:GetTable(CommDKP_DB, false)["teams"] ~= nil -- check if CommunityDKP finished schema migration
 	local activeMonolith21x = self:MonolithMigrationLegacySeed() > 0 -- check if there are usable MonolithDKP 2.1.x tables available
