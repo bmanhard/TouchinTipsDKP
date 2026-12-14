@@ -1,8 +1,8 @@
 # TouchinTips DKP
 
-**TouchinTips DKP** (`TouchinTipsDKP`) is the guild fork of [CommunityDKP Forever](https://github.com/Vapok/CommunityDKPForever) for **Touchin Tips** on **World of Warcraft: Forever** (`## Interface: 16001`).
+**TouchinTips DKP** (`TouchinTipsDKP`) is the guild fork of [CommunityDKP Forever](https://github.com/Vapok/CommunityDKPForever) tailored for **Touchin Tips** on **World of Warcraft: Forever** (`## Interface: 16001`).
 
-It combines unified guild DKP & Silent Vickrey bidding with a built-in non-DKP **MS > OS (+1) + Soft-Reserve** roll manager (`/ttroll`), Forever-specific zone/boss fixes, officer configuration presets, and lossless SavedVariables compatibility with `touchintipz.com` and `CommunityDKPForever` v1.2.4 guildmates.
+It combines **Open-Bid Raid Chat DKP** (`First Bidder`, `/raid` high-bid announcements, boss-kill-only `+10` DKP) with a built-in non-DKP **MS > OS (+1)** roll manager (`/ttroll` + 1-click footer button), Forever-specific zone/boss fixes, streamlined English-only UI (multi-team/PRM/unused mode clutter hidden), and lossless SavedVariables compatibility with `touchintipz.com` and `CommunityDKPForever` v1.2.4.
 
 ---
 
@@ -12,17 +12,20 @@ It combines unified guild DKP & Silent Vickrey bidding with a built-in non-DKP *
   - Uses the same `CommDKP_*` SavedVariables schema so your existing roster, DKP balances, history, loot log, and `touchintipz.com` uploads carry over 1:1.
   - Keeps `BuildNumber = 1020400` so guildmates running `CommunityDKPForever` v1.2.4 continue to sync without false version warnings.
   - `Modules/MigrationGuard.lua` detects if `CommunityDKPForever` is still enabled at load time, aborts duplicate loading cleanly, disables `CommunityDKPForever`, and prompts a `/reload`.
-- **Non-DKP MS > OS (+1) & Soft-Reserve Manager (`/ttroll` or `/dkp roll`)**
+- **Non-DKP MS > OS (+1) Roll Manager (`/ttroll`, `/dkp roll`, or footer `MS>OS (+1) Roll` button)**
   - Stored strictly in `TouchinTipsDKP_PlusOne` with zero pollution to `CommDKP_DKPTable`, `CommDKP_DKPHistory`, or `CommDKP_Loot`.
   - Supports 10-man (`The Barrow Deeps`), 20-man (`Hyjal Summit`), and 40-man (`Onyxia's Lair`) party/raid groups — including raiders not yet in the DKP table.
-  - Automatic `CHAT_MSG_SYSTEM` roll capture: `/roll` (1–100) for `MS` (auto-promoted to `SR` if soft-reserved), `/roll 99` / `/roll 50` for `OS`, duplicate roll rejection, and deterministic `SR > MS (+0 before +1) > OS` ranking.
+  - Automatic `CHAT_MSG_SYSTEM` roll capture: `/roll` (1–100) for `MS`, `/roll 99` / `/roll 50` for `OS`, duplicate roll rejection, and deterministic `MS (+0 before +1) > OS` ranking.
   - **Award MS (+1)** increments `+1`; **Award OS / Prio (No +1)** awards without incrementing `+1` (for Off-Spec or Tank/Healer Defense guardrails).
+- **Streamlined Touchin Tips UI & Raid-Chat Defaults**
+  - Removes `Gargul` conflicts and strips multi-team / Community Teams / foreign-locale clutter (single Guild Team `"0"`, Open-Bid `/raid` chat only).
+  - Default & `/dkp preset [raid]` configuration: `Minimum Bid Values` (`First Bidder`), live `/raid` high-bid announcements, `!bid` in raid chat (whispers off), `35 / 25 / 20 / 15 / 10` slot minimums, and `+10` Boss Kill DKP only.
 - **WoW Forever Zone & Boss Fixes**
   - Maps `Bandalar, Summit Guardian` to `Hyjal Summit`.
   - Automatically syncs `CurrentRaidZone` on zone entry (`ZONE_CHANGED_NEW_AREA` / `PLAYER_ENTERING_WORLD`) inside `Hyjal Summit`, `Onyxia's Lair`, and `The Barrow Deeps`.
-- **Officer Presets, Standby % & Promotion Floor**
+- **Officer Commands**
+  - `/dkp preset [raid]` — applies Touchin Tips Open-Bid Raid Chat settings & slot minimums and broadcasts via Sync.
   - `/dkp standbypct <1-100>` — configurable standby award percentage (writes separate `(Standby)` history rows when `< 100%`).
-  - `/dkp preset varsity` — applies Touchin Tips Varsity DKP settings & slot minimums and broadcasts via Sync.
   - `/dkp promote <Player> [pct]` — awards a `60%` (default, rounded to nearest 5) positive-team-median DKP promotion floor once per player.
   - `/ttdkp` alias alongside `/dkp`.
 

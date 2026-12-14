@@ -2,7 +2,7 @@
 ## AllowLoadGameType: standard, camelot
 ## Title: |cffff6600TouchinTips|r |cffffd100DKP|r
 ## Author: Touchin Tips (forked from CommunityDKPForever by Vapok)
-## Notes: Unified DKP, Silent Vickrey & MS>OS (+1) Loot Manager for Touchin Tips (WoW: Forever)
+## Notes: Open-Bid Raid Chat DKP & MS>OS (+1) Loot Manager for Touchin Tips (WoW: Forever)
 ## Version: 1.0.0
 ## IconTexture: Interface\AddOns\TouchinTipsDKP\Media\Textures\cdkp-medallion
 ## OptionalDeps: CommunityDKPForever
@@ -11,13 +11,6 @@
 
 Modules/MigrationGuard.lua
 Localization/Localization.en.lua
-Localization/Localization.cn.lua
-Localization/Localization.de.lua
-Localization/Localization.es.lua
-Localization/Localization.fr.lua
-Localization/Localization.kr.lua
-Localization/Localization.ru.lua
-Localization/Localization.tw.lua
 Localization/Fallback.lua
 embeds.xml
 Core.lua

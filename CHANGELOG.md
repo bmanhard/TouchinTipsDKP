@@ -10,14 +10,15 @@ Initial guild fork of **CommunityDKP Forever v1.2.4** for **Touchin Tips** (`WoW
 ### Added
 
 - **MigrationGuard (`Modules/MigrationGuard.lua`):** Detects if `CommunityDKPForever` is still enabled on startup, safely halts duplicate loading (`AbortLoadForMigration`), disables `CommunityDKPForever`, and prompts the user to reload their UI.
-- **PlusOneRoll (`Modules/PlusOneRoll.lua`):** Self-contained non-DKP **MS > OS (+1) + Soft-Reserve + OS/Tank-Healer Guardrail** roll manager (`/ttroll` or `/dkp roll`), backed strictly by `TouchinTipsDKP_PlusOne` with zero pollution to `CommDKP_*` tables.
-  - Captures `/roll` (1–100, `MS` or `SR`) and `/roll 99` / `/roll 50` (`OS`) via `CHAT_MSG_SYSTEM`, rejects duplicate rolls, ranks `SR > MS (+0 before +1) > OS`, and supports ML corpse auto-population + `GiveMasterLoot`.
+- **PlusOneRoll (`Modules/PlusOneRoll.lua`):** Self-contained non-DKP **MS > OS (+1) + OS/Tank-Healer Guardrail** roll manager (`/ttroll`, `/dkp roll`, or roster footer **`MS>OS (+1) Roll`** button), backed strictly by `TouchinTipsDKP_PlusOne` with zero pollution to `CommDKP_*` tables.
+  - Captures `/roll` (1–100, `MS`) and `/roll 99` / `/roll 50` (`OS`) via `CHAT_MSG_SYSTEM`, rejects duplicate rolls, ranks `MS (+0 before +1) > OS`, and supports ML corpse auto-population + `GiveMasterLoot`.
 - **Configurable Standby % (`Modules/AutoAward.lua`, `Modules/RaidTimer.lua`, `/dkp standbypct <1-100>`):** Supports partial standby awards (writes separate `(Standby)` history rows when `< 100%`).
-- **Officer Commands (`init.lua`):** Added `/dkp preset varsity`, `/dkp promote <Player Name> [pct]` (60% median floor rounded to nearest 5), `/dkp standbypct <1-100>`, and `/ttdkp` slash alias.
+- **Officer Commands (`init.lua`):** Added `/dkp preset [raid]` (Open-Bid Raid Chat: `First Bidder`, `BroadcastBids/AnnounceBid/AnnounceBidName/DeclineLowerBids = true`, `/raid` only, `35/25/20/15/10` minimums, `+10` Boss Kill DKP only), `/dkp promote <Player Name> [pct]` (60% median floor rounded to nearest 5), `/dkp standbypct <1-100>`, and `/ttdkp` slash alias.
 - **Packaging & SavedVariables Tooling:** Added `tools/translate-savedvariables.mjs` (1:1 migration from `CommunityDKPForever.lua` + optional `--fix-dec10-anomalies`), `tools/build-release.mjs`, `.pkgmeta`, and `.github/workflows/release.yml`.
 
 ### Changed
 
+- Simplified the addon specifically for Touchin Tips: stripped the 7 non-English locale files, locked DKP mode dropdown to **Minimum Bid Values** (Open Bid in Raid Chat), hid multi-team / Community Teams chrome (`ModeTabs`, `ContextBar`, `Manage Team` tab, team switcher dropdown, `Teams` card) so everyone stays on single Guild Team `"0"`, and baked Touchin Tips' Open-Bid Raid Chat settings into `InitializeCommDKPDB`.
 - Renamed addon package, `.toc`, `.xml`, and all 5 virtual XML templates to `TouchinTipsDKP*` to prevent frame/template collisions, while retaining `BuildNumber = 1020400` for seamless in-game sync with `CommunityDKPForever` v1.2.4 guildmates.
 - Updated `LICENSE` to preserve Pete Navarra's MIT copyright alongside Touchin Tips's fork notice.
 

@@ -79,9 +79,8 @@ local SIDE_TAB_ICONS = {
 }
 CommDKP.SideTabIcons = SIDE_TAB_ICONS
 
--- AD-31 (CDKP-023): main-window rail order, top to bottom, as ConfigTab indexes:
--- Filters, Manage Team (8, AD-44 §2.1), Manage DKP Roster (3), Adjust DKP (2), Options, Loot History, DKP History, Pricing.
-local MAIN_SIDE_TAB_ORDER = { 1, 8, 3, 2, 4, 5, 6, 7 }
+-- Single guild-pool order (Manage Team tab hidden):
+local MAIN_SIDE_TAB_ORDER = { 1, 3, 2, 4, 5, 6, 7 }
 CommDKP.MainSideTabOrder = MAIN_SIDE_TAB_ORDER   -- read-only; exported for H133
 
 -- Pane switch shared by both tab hosts: shows pane `id` in frame.ScrollFrame, hides the previous one,

@@ -1281,6 +1281,7 @@ end
 function CB:Refresh()
 	local f = self.f
 	local holder = f and f.ModeTabs
+	if holder then holder:Hide() end
 	if not holder then return end
 	self:HookMinimap()
 	local guildTip, communityTip = self:LockState()
@@ -1305,26 +1306,7 @@ end
 -- BR-34.7: one-time first-open intro tooltip
 ------------------------------------------------
 function CB:ShowIntro()
-	local store = PRM.Store
-	local data = type(CommDKP_DB) == "table" and rawget(CommDKP_DB, "__prm")
-	if not GameTooltip or not store or store.readOnly or type(data) ~= "table" then return end
-	if InCombatLockdown() then return end                        -- deferred to the next open
-	if type(data.prefs) ~= "table" then data.prefs = {} end
-	if data.prefs.seenModeIntro == true then return end
-	data.prefs.seenModeIntro = true                              -- account-wide
-
-	local tab = self.f.ModeTabs.Tabs.PRM
-	GameTooltip:SetOwner(tab, "ANCHOR_TOP")
-	GameTooltip:SetText(L["MODETABCOMMUNITY"] or "Community Teams", 1, 0.82, 0)
-	GameTooltip:AddLine(L["MODEINTRO"] or "New: run your own raid team (Community Teams).", 1, 1, 1, true)
-	GameTooltip:Show()
-
-	self.introGen = (self.introGen or 0) + 1
-	local gen = self.introGen
-	self.intro = tab
-	C_Timer.After(INTRO_SECONDS, function()
-		if gen == CB.introGen then CB:HideIntro() end
-	end)
+	return
 end
 
 function CB:HideIntro()
@@ -1358,6 +1340,8 @@ function CB:Build(f)
 	self:BuildTabs(f)
 	self:BuildBar(f)
 	self:BuildEmpty(f)
+	if f.ModeTabs then f.ModeTabs:Hide() end
+	if f.ContextBar then f.ContextBar:Hide() end
 	f:HookScript("OnShow", OnWindowShow)
 	f:HookScript("OnHide", OnWindowHide)
 	self:Refresh()
@@ -1368,6 +1352,7 @@ end
 ------------------------------------------------
 -- mode "GM"|"PRM"; opts = { teamId = id|nil, persist = bool, force = bool }. Returns ok, reason.
 function CommDKP:SetUIMode(mode, opts)
+	mode = "GM"
 	opts = opts or {}
 	if not core.Initialized then return false, "not_ready" end
 	if not opts.force and PRM:IsContextLocked() then return false, "locked" end

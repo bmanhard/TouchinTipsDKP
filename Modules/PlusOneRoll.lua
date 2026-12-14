@@ -1224,9 +1224,6 @@ RefreshWindow = function()
 			f.StartBtn:SetText("Start Roll (" .. tostring(dur) .. "s)")
 		end
 	end
-	if f.SRCheck then
-		f.SRCheck:SetChecked(db.config.srUsesPlusOne == true)
-	end
 	UpdateControlTimers(f)
 
 	-- Sync rollers list
@@ -1550,14 +1547,8 @@ local function CreatePlusOneWindow()
 	bar.Holder:SetPoint("RIGHT", cb, "RIGHT", -8, 0)
 	f.TimerBar = bar
 
-	local srCheck = W.CreateCheckbox(cb, nil, "SR uses +1", function(self)
-		PlusOne.SetSRUsesPlusOne(self:GetChecked())
-	end)
-	srCheck:SetPoint("TOPLEFT", cb, "TOPLEFT", 8, -36)
-	f.SRCheck = srCheck
-
-	local statusText = W.CreateText(cb, "caption", "Ready", "RIGHT", "textMuted")
-	statusText:SetPoint("LEFT", srCheck, "RIGHT", 108, 0)
+	local statusText = W.CreateText(cb, "caption", "Ready · MS: /roll 100 | OS: /roll 99", "LEFT", "textMuted")
+	statusText:SetPoint("TOPLEFT", cb, "TOPLEFT", 8, -40)
 	statusText:SetPoint("RIGHT", cb, "RIGHT", -8, 0)
 	if statusText.SetWordWrap then statusText:SetWordWrap(false) end
 	f.StatusText = statusText
@@ -1573,7 +1564,7 @@ local function CreatePlusOneWindow()
 	end)
 
 	-- Card 3: Live Rollers & Award Footer
-	local rollersCard = W.CreateCard(content, "Rollers (SR > MS +0 > MS +1 > OS)", CARD_W, 298, { footer = 64 })
+	local rollersCard = W.CreateCard(content, "Rollers (MS +0 > MS +1 > OS)", CARD_W, 298, { footer = 64 })
 	rollersCard:SetPoint("TOPLEFT", ctrlCard, "BOTTOMLEFT", 0, -8)
 	local rb, rf = rollersCard.Body, rollersCard.Footer
 
@@ -1650,13 +1641,8 @@ local function CreatePlusOneWindow()
 	end, { width = 84 })
 	listBtn:SetPoint("LEFT", resetBtn, "RIGHT", 6, 0)
 
-	local srBtn = W.CreateButton(rf, "Print SRs", function()
-		PlusOne.PrintSoftReserves()
-	end, { width = 84 })
-	srBtn:SetPoint("LEFT", listBtn, "RIGHT", 6, 0)
-
 	local selHint = W.CreateText(rf, "caption", "No target", "RIGHT", "textMuted")
-	selHint:SetPoint("LEFT", srBtn, "RIGHT", 8, 0)
+	selHint:SetPoint("LEFT", listBtn, "RIGHT", 8, 0)
 	selHint:SetPoint("RIGHT", rf, "RIGHT", -8, 0)
 	if selHint.SetWordWrap then selHint:SetWordWrap(false) end
 	f.SelectedHint = selHint
@@ -1807,12 +1793,11 @@ function PlusOne.HandleSlashCommand(msg)
 
 	local lower = raw:lower()
 	if lower == "help" or lower == "?" then
-		SafePrint("TouchinTips Roll commands:")
+		SafePrint("TouchinTips Roll commands (MS > OS +1):")
 		SafePrint("  /ttroll - toggle MS > OS (+1) window")
 		SafePrint("  /ttroll <itemLink> - set item & start 20s roll")
 		SafePrint("  /ttroll stop - stop active roll")
 		SafePrint("  /ttroll +1 <Player> | /ttroll -1 <Player>")
-		SafePrint("  /ttroll sr add <Player> <Item> | /ttroll sr clear | /ttroll sr list")
 		SafePrint("  /ttroll list - show current +1 counts")
 		SafePrint("  /ttroll reset confirm - reset all +1 counts")
 		return true

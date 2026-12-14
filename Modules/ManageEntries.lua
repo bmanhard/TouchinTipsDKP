@@ -1008,15 +1008,16 @@ local leaderHookInstalled = false
 local function ApplyLeaderVisibility()
 	local tab = CommDKP.ConfigTab3
 	if not tab or not tab.WhitelistContainer then return end
-	local controls = { tab.WhitelistContainer, tab.TeamHeader, tab.TeamListDropDown, tab.TeamNameInput, tab.TeamRename, tab.TeamAdd }
+	local controls = { tab.WhitelistContainer }
+	local hiddenTeamControls = { tab.TeamHeader, tab.TeamListDropDown, tab.TeamNameInput, tab.TeamRename, tab.TeamAdd }
 	local isLeader = CommDKP:IsPlayerGuildLeader() and not CommDKP.PRM.routing
-	if tab.TeamHeader then
-		tab.TeamHeader:SetText(L["TEAMMANAGEMENTHEADER"].." of "..CommDKP:GetGuildName())
-	end
 	for _, ctl in ipairs(controls) do
 		if ctl then
 			if isLeader then ctl:Show() else ctl:Hide() end
 		end
+	end
+	for _, ctl in ipairs(hiddenTeamControls) do
+		if ctl then ctl:Hide() end
 	end
 	if tab.LayoutWhitelistCard then tab.LayoutWhitelistCard() end   -- AD-21.3.1
 	if tab.ApplyRosterTools then tab.ApplyRosterTools() end         -- AD-43 §4.1
@@ -1580,6 +1581,7 @@ function CommDKP:ManageEntries()
 		CommDKP.ConfigTab3.TeamHeader:SetPoint("TOPLEFT", CommDKP.ConfigTab3, "TOPLEFT", 0, -287);
 		function CommDKP.ConfigTab3.TeamHeader:SetText(s) self:SetNote(s) end
 		CommDKP.ConfigTab3.TeamHeader:SetText(L["TEAMMANAGEMENTHEADER"].." of "..CommDKP:GetGuildName().."");
+		CommDKP.ConfigTab3.TeamHeader:Hide()
 		local tBody = CommDKP.ConfigTab3.TeamHeader.Body
 		CommDKP.ConfigTab3.TeamHeader.TeamLabel = W.CreateText(tBody, "label", L["TEAM"], "LEFT")
 		CommDKP.ConfigTab3.TeamHeader.TeamLabel:SetPoint("TOPLEFT", tBody, "TOPLEFT", W.PAD, -10)
@@ -1847,7 +1849,7 @@ function CommDKP:ManageEntries()
 		tab.TeamHeader:ClearAllPoints()
 		tab.TeamHeader:SetPoint("TOPLEFT", tab, "TOPLEFT", 0, -(WL_TOP_Y + wlH + W.GUT))
 		local h = MANAGE_PANE_H
-		if wl:IsShown() then h = math.max(MANAGE_PANE_H, WL_TOP_Y + wlH + W.GUT + TEAMS_H) end   -- leader-only cards
+		if wl:IsShown() then h = math.max(MANAGE_PANE_H, WL_TOP_Y + wlH + W.GUT) end   -- Team card hidden (single guild pool)
 		tab:SetHeight(h)
 	end
 	CommDKP.ConfigTab3.LayoutWhitelistCard = LayoutWhitelistCard

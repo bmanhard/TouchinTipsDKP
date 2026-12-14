@@ -74,18 +74,11 @@ function CommDKP:DKPModes_Main()
 
   f.DKPModesMain.ModesDropDown = DD:Create_UIDropDownMenu("CommDKPModeSelectDropDown", modeBody);
 
-  -- Create and bind the initialization function to the dropdown menu
+  -- Single raid bidding mode for Touchin Tips: Minimum Bid Values (Open Bid in Raid Chat)
     DD:UIDropDownMenu_Initialize(f.DKPModesMain.ModesDropDown, function(self, level, menuList)
-    
-  local DKPMode = DD:UIDropDownMenu_CreateInfo()
+    local DKPMode = DD:UIDropDownMenu_CreateInfo()
     DKPMode.func = self.SetValue
     DKPMode.text, DKPMode.arg1, DKPMode.checked, DKPMode.isNotRadio = L["MINBIDVALUESHEAD"], "Minimum Bid Values", "Minimum Bid Values" == CurMode, false
-    DD:UIDropDownMenu_AddButton(DKPMode)
-    DKPMode.text, DKPMode.arg1, DKPMode.checked, DKPMode.isNotRadio = L["STATICITEMVALUESHEAD"], "Static Item Values", "Static Item Values" == CurMode, false
-    DD:UIDropDownMenu_AddButton(DKPMode)
-    DKPMode.text, DKPMode.arg1, DKPMode.checked, DKPMode.isNotRadio = L["ROLLBIDDINGHEAD"], "Roll Based Bidding", "Roll Based Bidding" == CurMode, false
-    DD:UIDropDownMenu_AddButton(DKPMode)
-    DKPMode.text, DKPMode.arg1, DKPMode.checked, DKPMode.isNotRadio = L["ZEROSUMHEAD"], "Zero Sum", "Zero Sum" == CurMode, false
     DD:UIDropDownMenu_AddButton(DKPMode)
   end)
 

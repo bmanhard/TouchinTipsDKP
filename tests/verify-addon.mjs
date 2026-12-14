@@ -1069,11 +1069,38 @@ runCheck("6. Unit tests: PlusOneRoll ordering/awards & /dkp promote 60% median f
   assert.equal(realMedian, 130, `Expected real Team 0 median 130, got ${realMedian}`);
   assert.equal(realFloor, 80, `Expected real Team 0 60% floor 80, got ${realFloor}`);
 
-  // Core / Standby / Forever fixes sanity checks
+  // Core / Standby / Forever fixes / Open-Bid Raid Chat simplification checks
   const coreSrc = fs.readFileSync(path.join(REPO_ROOT, "Core.lua"), "utf8");
   assert.ok(coreSrc.includes('Bandalar, Summit Guardian'), "Core.lua missing Bandalar boss mapping");
   assert.ok(coreSrc.includes("core.BuildNumber = 1020400"), "Core.lua must keep BuildNumber = 1020400");
   assert.ok(coreSrc.includes('core.SemVer = "v1.0.0"'), "Core.lua must set SemVer = v1.0.0");
+
+  assert.ok(
+    initSrc.includes('m.CostSelection = "First Bidder"') &&
+      initSrc.includes("m.BroadcastBids = true") &&
+      initSrc.includes("m.AnnounceBid = true") &&
+      initSrc.includes("m.AnnounceBidName = true") &&
+      initSrc.includes("m.DeclineLowerBids = true") &&
+      initSrc.includes("s.TwoHanded = 35") &&
+      initSrc.includes("s.OneHanded = 25") &&
+      initSrc.includes("b.BossKillBonus = 10") &&
+      initSrc.includes("b.IntervalBonus = 0") &&
+      initSrc.includes("b.OnTimeBonus = 0") &&
+      initSrc.includes("b.CompletionBonus = 0"),
+    "init.lua missing Open-Bid Raid Chat preset values"
+  );
+
+  const ctxBarSrc = fs.readFileSync(
+    path.join(REPO_ROOT, "Modules", "PRM", "ContextBar.lua"),
+    "utf8"
+  );
+  assert.ok(ctxBarSrc.includes("f.ModeTabs:Hide()"), "ContextBar.lua must hide ModeTabs");
+  const mainSrc = fs.readFileSync(path.join(REPO_ROOT, "CommunityDKP.lua"), "utf8");
+  assert.ok(
+    mainSrc.includes("TeamViewChangerDropDown:Hide()") &&
+      mainSrc.includes('W.CreateButton(rosterFooter, "MS>OS (+1) Roll"'),
+    "CommunityDKP.lua must hide TeamViewChangerDropDown and add PlusOneBtn"
+  );
 
   const raidTimerSrc = fs.readFileSync(path.join(REPO_ROOT, "Modules", "RaidTimer.lua"), "utf8");
   assert.ok(raidTimerSrc.includes("StandbyPercentage"), "RaidTimer.lua missing StandbyPercentage");

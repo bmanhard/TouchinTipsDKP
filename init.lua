@@ -50,40 +50,49 @@ local function SyncCurrentRaidZoneFromInstance()
 	end
 end
 
-function CommDKP:ApplyVarsityPreset()
+function CommDKP:ApplyRaidPreset()
 	if not (core.DB and core.DB.modes and core.DB.DKPBonus and core.DB.MinBidBySlot) then
 		return false, "Database not initialized."
 	end
 	local m = core.DB.modes
 	m.mode = "Minimum Bid Values"
 	m.costvalue = "Integer"
-	m.CostSelection = "Second Bidder or Min"
-	m.BroadcastBids = false
-	m.AnnounceBid = false
-	m.AnnounceBidName = false
-	m.DeclineLowerBids = false
+	m.CostSelection = "First Bidder"
+	m.BroadcastBids = true
+	m.AnnounceBid = true
+	m.AnnounceBidName = true
+	m.DeclineLowerBids = true
 	m.AntiSnipe = 15
 	m.SubZeroBidding = false
 	m.AllowNegativeBidders = false
-	m.increment = 60
-	m.StandbyOptIn = true
+	m.increment = 0
+	m.StandbyOptIn = false
 	m.OnlineOnly = true
 	m.AutoAward = true
+	m.channels = { raid = true, whisper = false, guild = false }
 
 	local b = core.DB.DKPBonus
-	b.OnTimeBonus = 10
+	b.OnTimeBonus = 0
 	b.BossKillBonus = 10
-	b.IntervalBonus = 5
-	b.CompletionBonus = 10
+	b.NewBossKillBonus = 10
+	b.IntervalBonus = 0
+	b.CompletionBonus = 0
+	b.GiveRaidStart = false
+	b.GiveRaidEnd = false
+	b.BidTimer = 30
+	b.UnexcusedAbsence = -20
 	b.DecayPercentage = 20
-	b.IncStandby = true
-	b.AutoIncStandby = true
+	b.IncStandby = false
+	b.AutoIncStandby = false
 	b.StandbyPercentage = 100
 
 	local s = core.DB.MinBidBySlot
-	for _, k in ipairs({ "OneHanded", "TwoHanded", "OffHand", "Range", "Trinket", "Ring" }) do s[k] = 40 end
-	for _, k in ipairs({ "Head", "Chest", "Legs", "Shoulders" }) do s[k] = 30 end
-	for _, k in ipairs({ "Neck", "Cloak", "Bracers", "Hands", "Belt", "Boots", "Other" }) do s[k] = 20 end
+	s.TwoHanded = 35
+	s.OneHanded = 25
+	s.Trinket = 25
+	for _, k in ipairs({ "Head", "Chest", "Legs" }) do s[k] = 20 end
+	for _, k in ipairs({ "Shoulders", "Hands", "Belt", "Boots", "Bracers", "Neck", "Cloak", "Ring", "OffHand", "Range" }) do s[k] = 15 end
+	s.Other = 10
 
 	if CommDKP.Sync and CommDKP.Sync.SendData then
 		CommDKP.Sync:SendData("CommDKPDKPModes", { core.DB.modes, core.DB.DKPBonus, core.DB.raiders })
@@ -94,6 +103,10 @@ function CommDKP:ApplyVarsityPreset()
 	if CommDKP.RefreshOptionsUI then CommDKP:RefreshOptionsUI() end
 	if CommDKP.RefreshModesWindow then pcall(CommDKP.RefreshModesWindow, CommDKP) end
 	return true
+end
+
+function CommDKP:ApplyVarsityPreset()
+	return CommDKP:ApplyRaidPreset()
 end
 
 function CommDKP:ComputeMedianPositiveDKP(dkpTable)
@@ -414,15 +427,16 @@ CommDKP.Commands = {
       CommDKP:Print(L["NOPERMISSION"])
       return
     end
-    if type(name) == "string" and name:lower() == "varsity" then
-      local ok, err = CommDKP:ApplyVarsityPreset()
+    local arg = type(name) == "string" and name:lower() or "raid"
+    if arg == "raid" or arg == "varsity" then
+      local ok, err = CommDKP:ApplyRaidPreset()
       if ok then
-        CommDKP:Print("Applied Touchin Tips Varsity preset and broadcast settings + MinBidBySlot via Sync.")
+        CommDKP:Print("Applied Touchin Tips Open-Bid Raid Chat preset and broadcast settings + MinBidBySlot via Sync.")
       else
-        CommDKP:Print(err or "Failed to apply Varsity preset.")
+        CommDKP:Print(err or "Failed to apply raid preset.")
       end
     else
-      CommDKP:Print("Usage: /dkp preset varsity")
+      CommDKP:Print("Usage: /dkp preset [raid]")
     end
   end,
   ["promote"] = function(...)
@@ -469,7 +483,7 @@ CommDKP.Commands = {
     CommDKP:Print("|cff00cc66/dkp loot|r - "..L["LOOTDROPSHELP"]);
     CommDKP:Print("|cff00cc66/dkp export|r - "..L["DKPEXPORTHELP"]);
     CommDKP:Print("|cff00cc66/dkp standbypct <1-100>|r - Set standby DKP award percentage");
-    CommDKP:Print("|cff00cc66/dkp preset varsity|r - Apply Touchin Tips Varsity settings preset");
+    CommDKP:Print("|cff00cc66/dkp preset [raid]|r - Apply Touchin Tips Open-Bid Raid Chat preset");
     CommDKP:Print("|cff00cc66/dkp promote <Player> [pct] [force]|r - Apply Team 0 promotion floor");
     CommDKP:Print("|cff00cc66/ttroll|r - Open MS>OS (+1) roll manager");
     CommDKP:Print(" ");
@@ -1374,7 +1388,7 @@ function CommDKP:InitializeCommDKPDB(dbTable)
 	
 	if not dbTable.DKPBonus or not dbTable.DKPBonus.OnTimeBonus then
 		dbTable.DKPBonus = {
-			OnTimeBonus = 15, BossKillBonus = 5, CompletionBonus = 10, NewBossKillBonus = 10, UnexcusedAbsence = -25, BidTimer = 30, DecayPercentage = 20, GiveRaidStart = false, IncStandby = false, StandbyPercentage = 100,
+			OnTimeBonus = 0, BossKillBonus = 10, CompletionBonus = 0, IntervalBonus = 0, NewBossKillBonus = 10, UnexcusedAbsence = -20, BidTimer = 30, DecayPercentage = 20, GiveRaidStart = false, GiveRaidEnd = false, IncStandby = false, AutoIncStandby = false, StandbyPercentage = 100,
 		}
 	end
 	if dbTable.DKPBonus.StandbyPercentage == nil then dbTable.DKPBonus.StandbyPercentage = 100 end
@@ -1397,7 +1411,7 @@ function CommDKP:InitializeCommDKPDB(dbTable)
 	if not dbTable.raiders then dbTable.raiders = {} end
 	if not dbTable.MinBidBySlot or not dbTable.MinBidBySlot.Head then
 		dbTable.MinBidBySlot = {
-			Head = 70, Neck = 70, Shoulders = 70, Cloak = 70, Chest = 70, Bracers = 70, Hands = 70, Belt = 70, Legs = 70, Boots = 70, Ring = 70, Trinket = 70, OneHanded = 70, TwoHanded = 70, OffHand = 70, Range = 70, Other = 70,
+			Head = 20, Neck = 15, Shoulders = 15, Cloak = 15, Chest = 20, Bracers = 15, Hands = 15, Belt = 15, Legs = 20, Boots = 15, Ring = 15, Trinket = 25, OneHanded = 25, TwoHanded = 35, OffHand = 15, Range = 15, Other = 10,
 		}
 	end
 	if not dbTable.MaxBidBySlot or not dbTable.MaxBidBySlot.Head then
@@ -1406,9 +1420,29 @@ function CommDKP:InitializeCommDKPDB(dbTable)
 		}
 	end
 	if not dbTable.bossargs then local z, b = CommDKP:GetDefaultBossContext(); dbTable.bossargs = { CurrentRaidZone = z, LastKilledBoss = b } end	-- AD-18.4
-	if not dbTable.modes or not dbTable.modes.mode then dbTable.modes = { mode = "Minimum Bid Values", SubZeroBidding = false, rounding = 0, AddToNegative = false, increment = 60, ZeroSumBidType = "Static", AllowNegativeBidders = false } end;
+	if not dbTable.modes or not dbTable.modes.mode then
+		dbTable.modes = {
+			mode = "Minimum Bid Values",
+			costvalue = "Integer",
+			CostSelection = "First Bidder",
+			BroadcastBids = true,
+			AnnounceBid = true,
+			AnnounceBidName = true,
+			DeclineLowerBids = true,
+			SubZeroBidding = false,
+			rounding = 0,
+			AddToNegative = false,
+			increment = 0,
+			ZeroSumBidType = "Static",
+			AllowNegativeBidders = false,
+			AntiSnipe = 15,
+			AutoAward = true,
+			StandbyOptIn = false,
+			OnlineOnly = true,
+		}
+	end
 	if not dbTable.modes.ZeroSumBank then dbTable.modes.ZeroSumBank = { balance = 0 } end
-	if not dbTable.modes.channels then dbTable.modes.channels = { raid = true, whisper = true, guild = true } end
+	if not dbTable.modes.channels then dbTable.modes.channels = { raid = true, whisper = false, guild = false } end
 	if not dbTable.modes.costvalue then dbTable.modes.costvalue = "Integer" end
 	if not dbTable.modes.rolls or not dbTable.modes.rolls.min then dbTable.modes.rolls = { min = 1, max = 100, UsePerc = false, AddToMax = 0 } end
 	if not dbTable.bossargs.LastKilledNPC then dbTable.bossargs.LastKilledNPC = {} end

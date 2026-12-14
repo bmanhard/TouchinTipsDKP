@@ -520,7 +520,7 @@ function CommDKP:UpdateGuildUIState(force)
 	local mayRoster = prmMember and CommDKP:CanManage("roster.edit") == true   -- false when archived (Roles.lua)
 	if t2 then t2:SetShown(officer or keep) end                                -- ML yes, Raider / archive no
 	if t3 then t3:SetShown(prmMember and mayRoster or (not prmMember and (officer or keep))) end
-	if t8 then t8:SetShown(prmMember) end                                      -- BR-38.32: never in Guild Mode
+	if t8 then t8:Hide() end                                      -- Single guild DKP pool: Manage Team hidden
 	if f.cdkpEmpty then                                    -- AD-40 R40-1: Community Teams with no team has no rail
 		for _, tab in ipairs(f.SideTabs) do tab:Hide() end
 	end
@@ -578,7 +578,7 @@ function CommDKP:CreateMenu()
 	f.cdkpBodyDy = 0
 	f:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 200, -120);   -- ALWAYS a TOPLEFT anchor (§11.1.3)
 	f:SetClampedToScreen(true)
-	f:SetClampRectInsets(-13, 42, 38, -8)                     -- medallion + mode-tab overhang (L/T) + side-tab column (R)
+	f:SetClampRectInsets(-13, 42, 8, -8)                     -- medallion + side-tab column (R)
 	f:SetMovable(true);
 	f:EnableMouse(true);
 	f:RegisterForDrag("LeftButton");
@@ -892,6 +892,17 @@ function CommDKP:CreateMenu()
 
 		CommDKP.UIConfig.TeamViewChangerLabel = W.CreateText(rosterFooter, "caption", L["TEAMCURRENTLISTLABEL"] or "Team:", "RIGHT", "textMuted")   -- UX §13.2 / Q3
 		CommDKP.UIConfig.TeamViewChangerLabel:SetPoint("RIGHT", CommDKP.UIConfig.TeamViewChangerDropDown, "LEFT", -6, 0);
+		CommDKP.UIConfig.TeamViewChangerDropDown:Hide()
+		CommDKP.UIConfig.TeamViewChangerLabel:Hide()
+
+		CommDKP.UIConfig.PlusOneBtn = W.CreateButton(rosterFooter, "MS>OS (+1) Roll", function()
+			if CommDKP.PlusOne and CommDKP.PlusOne.ToggleWindow then
+				CommDKP.PlusOne.ToggleWindow()
+			elseif CommDKP.Commands and CommDKP.Commands.roll then
+				CommDKP.Commands.roll()
+			end
+		end, { width = 136 })
+		CommDKP.UIConfig.PlusOneBtn:SetPoint("RIGHT", rosterFooter, "RIGHT", -10, 0)
 
 	---------------------------------------
 	-- UX §11.1.3: /dkp always opens expanded on Tab 1 (Filters)
