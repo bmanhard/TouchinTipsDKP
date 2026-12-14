@@ -651,7 +651,7 @@ local function DoGuildUpdate()
 			CommDKP:SortDKPHistoryTable()
 			CommDKP:Print("TouchinTips DKP "..core.SemVer.." (forked from CommunityDKPForever by Vapok)");
 			CommDKP:Print(L["LOADED"].." "..#CommDKP:GetTable(CommDKP_DKPTable, true).." "..L["PLAYERRECORDS"]..", "..#CommDKP:GetTable(CommDKP_Loot, true).." "..L["LOOTHISTRECORDS"].." "..#CommDKP:GetTable(CommDKP_DKPHistory, true).." "..L["DKPHISTRECORDS"]..".");
-			CommDKP:Print(L["USE"].." /dkp ? "..L["SUBMITBUGS"].." @ https://github.com/Vapok/CommunityDKPForever/issues");
+			CommDKP:Print(L["USE"].." /dkp ? "..L["SUBMITBUGS"].." @ https://github.com/bmanhard/TouchinTipsDKP/issues");
 			CommDKP.Sync:SendData("CommDKPBuild", tostring(core.BuildNumber)) -- broadcasts build number to guild to check if a newer version is available
 			CommDKP:SendTalentsAndRole()
 

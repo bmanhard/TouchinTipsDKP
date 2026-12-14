@@ -895,7 +895,7 @@ function CommDKP:CreateMenu()
 		CommDKP.UIConfig.TeamViewChangerDropDown:Hide()
 		CommDKP.UIConfig.TeamViewChangerLabel:Hide()
 
-		CommDKP.UIConfig.PlusOneBtn = W.CreateButton(rosterFooter, "MS>OS (+1) Roll", function()
+		CommDKP.UIConfig.PlusOneBtn = W.CreateButton(rosterFooter, "SR / MS>OS (+1)", function()
 			if CommDKP.PlusOne and CommDKP.PlusOne.ToggleWindow then
 				CommDKP.PlusOne.ToggleWindow()
 			elseif CommDKP.Commands and CommDKP.Commands.roll then

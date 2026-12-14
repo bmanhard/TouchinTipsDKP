@@ -13,6 +13,12 @@ CommDKP.Sync = LibStub("AceAddon-3.0"):NewAddon("CommDKP", "AceComm-3.0")
 local LibAceSerializer = LibStub:GetLibrary("AceSerializer-3.0")
 local LibDeflate = LibStub:GetLibrary("LibDeflate")
 
+-- TouchinTipsDKP <-> CommunityDKPForever cross-sync: upstream 1.x builds (1000000..1999999)
+-- never trigger false out-of-date warnings or build ping-pong between the two forks.
+local function IsUpstreamCDKPBuild(n)
+  return type(n) == "number" and n >= 1000000 and n < 2000000
+end
+
 -- AD-10.5: true if a history entry with this index is among the most recent `depth` (default 100) entries.
 -- History tables are newest-first, so this catches self-echoes and duplicate deliveries cheaply.
 local function AlreadyHaveIndex(tbl, index, depth)
@@ -159,16 +165,20 @@ function CommDKP.Sync:OnCommReceived(prefix, message, distribution, sender)
     if decompressed == nil then  -- this checks if message was previously encoded and compressed
       -- < 3.2.4-r61 CommDKPBuild msg handler
       if prefix == "CommDKPBuild" and not CommDKP:IsSelf(sender) then
+        local remoteBuild = tonumber(message)
+        if not remoteBuild or IsUpstreamCDKPBuild(remoteBuild) then
+          return;
+        end
         local LastVerCheck = time() - core.LastVerCheck;
 
         if LastVerCheck > 900 then             -- limits the Out of Date message from firing more than every 15 minutes 
-          if tonumber(message) > core.BuildNumber then
+          if remoteBuild > core.BuildNumber then
             core.LastVerCheck = time();
             CommDKP:Print(L["OUTOFDATEANNOUNCE"])
           end
         end
 
-        if tonumber(message) < core.BuildNumber then   -- returns build number if receiving party has a newer version
+        if remoteBuild < core.BuildNumber then   -- returns build number if receiving party has a newer version
           CommDKP.Sync:SendData("CommDKPBuild", tostring(core.BuildNumber))
         end
         return;
@@ -967,6 +977,7 @@ end
 function CommDKP:BuildReceived(commObject, sender)
   if not CommDKP:IsSelf(sender) then
     local remoteBuild = tonumber(commObject and commObject.Data); if not remoteBuild then return end   -- AD-15.5(c)
+    if IsUpstreamCDKPBuild(remoteBuild) then return end
     local LastVerCheck = time() - core.LastVerCheck;
 
         if LastVerCheck > 900 then             -- limits the Out of Date message from firing more than every 15 minutes

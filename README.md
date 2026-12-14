@@ -2,21 +2,22 @@
 
 **TouchinTips DKP** (`TouchinTipsDKP`) is the guild fork of [CommunityDKP Forever](https://github.com/Vapok/CommunityDKPForever) tailored for **Touchin Tips** on **World of Warcraft: Forever** (`## Interface: 16001`).
 
-It combines **Open-Bid Raid Chat DKP** (`First Bidder`, `/raid` high-bid announcements, boss-kill-only `+10` DKP) with a built-in non-DKP **MS > OS (+1)** roll manager (`/ttroll` + 1-click footer button), Forever-specific zone/boss fixes, streamlined English-only UI (multi-team/PRM/unused mode clutter hidden), and lossless SavedVariables compatibility with `touchintipz.com` and `CommunityDKPForever` v1.2.4.
+It combines **Open-Bid Raid Chat DKP** (`First Bidder`, `/raid` high-bid announcements, boss-kill-only `+10` DKP) with a built-in non-DKP **2x Soft-Reserve + MS > OS (+1) + Guardrail** roll manager (`/ttroll` + 1-click footer button), Forever-specific zone/boss fixes, streamlined English-only UI (multi-team/PRM/unused mode clutter hidden), and lossless SavedVariables & live wire-sync compatibility with `touchintipz.com` and `CommunityDKPForever` v1.2.4.
 
 ---
 
 ## Key Features
 
-- **Lossless Migration & In-Game Sync Compatibility**
+- **Lossless Migration & Live In-Game Sync Compatibility (`CommunityDKPForever` v1.2.4)**
   - Uses the same `CommDKP_*` SavedVariables schema so your existing roster, DKP balances, history, loot log, and `touchintipz.com` uploads carry over 1:1.
-  - Keeps `BuildNumber = 1020400` so guildmates running `CommunityDKPForever` v1.2.4 continue to sync without false version warnings.
+  - Keeps all 32 `CommDKP*` AceComm prefixes, `CDKPF-GSync` (`SCHEMA = 1`), `CDKPF-Loot`, and `BuildNumber = 1020400` wire-compatible so guildmates still running `CommunityDKPForever` v1.2.4 continue syncing live without false version warnings.
   - `Modules/MigrationGuard.lua` detects if `CommunityDKPForever` is still enabled at load time, aborts duplicate loading cleanly, disables `CommunityDKPForever`, and prompts a `/reload`.
-- **Non-DKP MS > OS (+1) Roll Manager (`/ttroll`, `/dkp roll`, or footer `MS>OS (+1) Roll` button)**
+- **Non-DKP 2x Soft-Reserve & MS > OS (+1) Roll Manager (`/ttroll`, `/dkp roll`, or footer `SR / MS>OS (+1)` button)**
   - Stored strictly in `TouchinTipsDKP_PlusOne` with zero pollution to `CommDKP_DKPTable`, `CommDKP_DKPHistory`, or `CommDKP_Loot`.
-  - Supports 10-man (`The Barrow Deeps`), 20-man (`Hyjal Summit`), and 40-man (`Onyxia's Lair`) party/raid groups — including raiders not yet in the DKP table.
-  - Automatic `CHAT_MSG_SYSTEM` roll capture: `/roll` (1–100) for `MS`, `/roll 99` / `/roll 50` for `OS`, duplicate roll rejection, and deterministic `MS (+0 before +1) > OS` ranking.
-  - **Award MS (+1)** increments `+1`; **Award OS / Prio (No +1)** awards without incrementing `+1` (for Off-Spec or Tank/Healer Defense guardrails).
+  - Supports **2x Soft-Reserve (`2x SR`)** + **`MS > OS (+1)`** + **Tank/Healer Guardrail** across 40-man Onyxia's Lair, 20-man JV Hyjal Summit, and 10-man Barrow Deeps — including raiders not yet in the DKP table.
+  - **Double-SR (`2x SR`) & Bulk Importer (`/ttroll sr`):** Players can put 2 SRs on 2 different items or double-reserve (`x2`) 1 item (gets 2 `/roll 100` rolls keeping the highest). Supports `softres.it` Gargul Export strings, CSV/TSV exports, Discord text lines, and `!sr` whisper lookups.
+  - Automatic `CHAT_MSG_SYSTEM` roll capture: `/roll` (1–100) for `SR` / `MS`, `/roll 99` / `/roll 50` for `OS`, duplicate roll rejection, uncontested SR callouts, and deterministic `SR > MS (+0 before +1) > OS` ranking.
+  - **Award SR** consumes 1 SR on that item (leaves `+1` untouched by default unless `SR uses +1` is ticked); **Award MS (+1)** increments `+1`; **Award OS / Prio** awards without incrementing `+1` (for Off-Spec or Tank/Healer Defense guardrails).
 - **Streamlined Touchin Tips UI & Raid-Chat Defaults**
   - Removes `Gargul` conflicts and strips multi-team / Community Teams / foreign-locale clutter (single Guild Team `"0"`, Open-Bid `/raid` chat only).
   - Default & `/dkp preset [raid]` configuration: `Minimum Bid Values` (`First Bidder`), live `/raid` high-bid announcements, `!bid` in raid chat (whispers off), `35 / 25 / 20 / 15 / 10` slot minimums, and `+10` Boss Kill DKP only.

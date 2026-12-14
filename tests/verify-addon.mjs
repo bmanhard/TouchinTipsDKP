@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
  * Comprehensive verification suite for TouchinTipsDKP (c:\AI\TouchinTipsDKP).
- * Checks all 8 release, integrity, lexical/XML, website parser, PlusOneRoll / Promote,
- * CurseForge ZIP, and git cleanliness invariants.
+ * Checks all 9 release, integrity, lexical/XML, website parser, PlusOneRoll (2x SR + MS>OS+1) / Promote,
+ * CurseForge ZIP, git cleanliness, and CommunityDKPForever cross-sync invariants.
  *
  * Zero external dependencies. Read-only against c:\AI\TouchinTips (invokes tsx inline
  * without writing any files inside c:\AI\TouchinTips).
@@ -845,7 +845,20 @@ runCheck("6. Unit tests: PlusOneRoll ordering/awards & /dkp promote 60% median f
   assert.ok(compareBody.includes("if rA ~= rB then") && compareBody.includes("return rA > rB"));
   assert.ok(compareBody.includes("if nA ~= nB then") && compareBody.includes("return nA < nB"));
 
-  // Check AwardMS increments +1 and AwardPrioOrOS leaves +1 unchanged
+  // Check AwardSR consumes 1 SR and leaves +1 unchanged by default; AwardMS increments +1; AwardPrioOrOS leaves +1 unchanged
+  assert.ok(plusOneSrc.includes("maxSRPerPlayer = 2"), "PlusOneRoll.lua missing maxSRPerPlayer = 2 default");
+  assert.ok(plusOneSrc.includes("PlusOne.ConsumeSoftRes"), "PlusOneRoll.lua missing PlusOne.ConsumeSoftRes");
+  assert.ok(plusOneSrc.includes("PlusOne.ImportSoftResText"), "PlusOneRoll.lua missing PlusOne.ImportSoftResText");
+  assert.ok(plusOneSrc.includes("PlusOne.HandleWhisper"), "PlusOneRoll.lua missing PlusOne.HandleWhisper (!sr)");
+  assert.ok(plusOneSrc.includes("DecompressZlib"), "PlusOneRoll.lua missing Gargul zlib importer support");
+
+  const awardSrBody = extractLuaFunctionBody(plusOneSrc, /function PlusOne\.AwardSR\(/);
+  assert.ok(
+    awardSrBody.includes("PlusOne.ConsumeSoftRes(storedName, resolvedItem or state)") &&
+      awardSrBody.includes('AppendHistory(db, storedName, displayItem, id, "SR", delta, newVal, note)'),
+    "AwardSR must consume 1 SR and log SR history"
+  );
+
   const awardMsBody = extractLuaFunctionBody(plusOneSrc, /function PlusOne\.AwardMS\(/);
   assert.ok(
     awardMsBody.includes("PlusOne.AdjustPlusOne(normWinner, 1)"),
@@ -993,6 +1006,66 @@ runCheck("6. Unit tests: PlusOneRoll ordering/awards & /dkp promote 60% median f
   simSrP1.submit("SR Zero rolls 12 (1-100)");
   assert.equal(simSrP1.getSorted()[0].player, "SR Zero");
 
+  // 6B-extra) Verify 2x SR cap, double-SR roll capture, AwardSR consumption, and Bulk Importer helpers
+  const simDouble = (() => {
+    const softRes = {};
+    const plusOnes = { "double sr": 0 };
+    const maxCap = 2;
+    const totalFor = (p) => (softRes[p] || []).reduce((s, e) => s + (e.count || 1), 0);
+    const addSR = (p, itemID) => {
+      if (totalFor(p) >= maxCap) return [false, "sr_cap_reached"];
+      softRes[p] = softRes[p] || [];
+      const hit = softRes[p].find((e) => e.itemID === itemID);
+      if (hit) {
+        hit.count = (hit.count || 1) + 1;
+        return [true, hit.count];
+      }
+      softRes[p].push({ itemID, count: 1 });
+      return [true, 1];
+    };
+    const consumeSR = (p, itemID) => {
+      const list = softRes[p] || [];
+      const idx = list.findIndex((e) => e.itemID === itemID);
+      if (idx === -1) return false;
+      if ((list[idx].count || 1) > 1) list[idx].count -= 1;
+      else list.splice(idx, 1);
+      return true;
+    };
+    assert.deepEqual(addSR("double sr", 18423), [true, 1]);
+    assert.deepEqual(addSR("double sr", 18423), [true, 2]); // 2x SR on same item
+    assert.deepEqual(addSR("double sr", 17064), [false, "sr_cap_reached"]); // 3rd slot blocked!
+
+    // Double-SR player gets up to srCount (2) /roll 100 attempts keeping highest, 3rd rejected
+    let rolls = [];
+    const srCount = softRes["double sr"].find((e) => e.itemID === 18423).count;
+    for (const r of [24, 88, 99]) {
+      if (rolls.length < srCount) rolls.push(r);
+    }
+    assert.deepEqual(rolls, [24, 88]);
+    assert.equal(Math.max(...rolls), 88);
+
+    // AwardSR consumes 1x SR (2 -> 1 -> 0) and leaves +1 unchanged
+    assert.equal(consumeSR("double sr", 18423), true);
+    assert.equal(softRes["double sr"][0].count, 1);
+    assert.equal(plusOnes["double sr"], 0);
+    assert.equal(consumeSR("double sr", 18423), true);
+    assert.equal(softRes["double sr"].length, 0);
+    return true;
+  })();
+  assert.equal(simDouble, true);
+  assert.ok(plusOneSrc.includes("sr_cap_reached"), "RecordSoftRes must enforce sr_cap_reached");
+  assert.ok(
+    plusOneSrc.includes('entry.roll = max(tonumber(entry.roll) or 0, parsed.roll)') &&
+      plusOneSrc.includes("local maxRolls = (tier == \"SR\") and srCount or 1"),
+    "ProcessSystemRoll must allow srCount rolls for 2x SR"
+  );
+  assert.ok(
+    plusOneSrc.includes("TryDecodeGargulExport") &&
+      plusOneSrc.includes("TryParseCSVOrTSV") &&
+      plusOneSrc.includes("ParsePlainLine"),
+    "ImportSoftResText must support Gargul, CSV/TSV, and plain lines"
+  );
+
   // 6C) Verify /dkp promote 60% median floor formula directly against init.lua
   const medianFnBody = extractLuaFunctionBody(
     initSrc,
@@ -1098,7 +1171,7 @@ runCheck("6. Unit tests: PlusOneRoll ordering/awards & /dkp promote 60% median f
   const mainSrc = fs.readFileSync(path.join(REPO_ROOT, "CommunityDKP.lua"), "utf8");
   assert.ok(
     mainSrc.includes("TeamViewChangerDropDown:Hide()") &&
-      mainSrc.includes('W.CreateButton(rosterFooter, "MS>OS (+1) Roll"'),
+      mainSrc.includes('W.CreateButton(rosterFooter, "SR / MS>OS (+1)"'),
     "CommunityDKP.lua must hide TeamViewChangerDropDown and add PlusOneBtn"
   );
 
@@ -1106,7 +1179,7 @@ runCheck("6. Unit tests: PlusOneRoll ordering/awards & /dkp promote 60% median f
   assert.ok(raidTimerSrc.includes("StandbyPercentage"), "RaidTimer.lua missing StandbyPercentage");
   assert.ok(raidTimerSrc.includes("(Standby)"), "RaidTimer.lua missing separate (Standby) row");
 
-  return `PlusOneRoll rules verified; /dkp promote 60% floor verified (real Team 0: n=${realPosCount}, median=${realMedian}, floor=${realFloor})`;
+  return `PlusOneRoll (2x SR + MS>OS+1) rules verified; /dkp promote 60% floor verified (real Team 0: n=${realPosCount}, median=${realMedian}, floor=${realFloor})`;
 });
 
 // ---------------------------------------------------------------------------
@@ -1247,6 +1320,115 @@ runCheck("8. Git status check (TouchinTipsDKP & TouchinTips)", () => {
   );
 
   return `TouchinTipsDKP@${dkpHead} (${dkpStatus || "clean"}), TouchinTips only has .dev.vars & .wrangler/`;
+});
+
+// ---------------------------------------------------------------------------
+// 9) Cross-addon wire sync compatibility with CommunityDKPForever v1.2.4
+// ---------------------------------------------------------------------------
+runCheck("9. Cross-addon wire sync compatibility (CommunityDKPForever v1.2.4)", () => {
+  const commSrc = fs.readFileSync(path.join(REPO_ROOT, "Modules", "comm.lua"), "utf8");
+  const coreSrc = fs.readFileSync(path.join(REPO_ROOT, "Core.lua"), "utf8");
+  const journalSrc = fs.readFileSync(
+    path.join(REPO_ROOT, "Modules", "GuildSync", "Journal.lua"),
+    "utf8"
+  );
+  const engineSrc = fs.readFileSync(
+    path.join(REPO_ROOT, "Modules", "GuildSync", "Engine.lua"),
+    "utf8"
+  );
+  const wireSrc = fs.readFileSync(path.join(REPO_ROOT, "Modules", "PRM", "Wire.lua"), "utf8");
+  const announceSrc = fs.readFileSync(
+    path.join(REPO_ROOT, "Modules", "LootDrop", "Announce.lua"),
+    "utf8"
+  );
+
+  const extractLegacyPrefixes = (src) => {
+    const out = [];
+    const re = /^\s*CommDKP\.Sync:RegisterComm\("([^"]+)"/gm;
+    let m;
+    while ((m = re.exec(src)) !== null) out.push(m[1]);
+    return out.sort();
+  };
+
+  const EXPECTED_LEGACY_PREFIXES = [
+    "CDKPWhitelist",
+    "CDKProfileSend",
+    "CommDKPAddUsers",
+    "CommDKPAllTabs",
+    "CommDKPBCastMsg",
+    "CommDKPBidAck",
+    "CommDKPBidShare",
+    "CommDKPBidder",
+    "CommDKPBossLoot",
+    "CommDKPBuild",
+    "CommDKPCommand",
+    "CommDKPCurTeam",
+    "CommDKPDKPDist",
+    "CommDKPDKPModes",
+    "CommDKPDecay",
+    "CommDKPDelLoot",
+    "CommDKPDelSync",
+    "CommDKPDelUsers",
+    "CommDKPLootDist",
+    "CommDKPMaxBid",
+    "CommDKPMerge",
+    "CommDKPMinBid",
+    "CommDKPPreBroad",
+    "CommDKPQuery",
+    "CommDKPRaidTime",
+    "CommDKPRoles",
+    "CommDKPSeed",
+    "CommDKPSetPrice",
+    "CommDKPStand",
+    "CommDKPTalents",
+    "CommDKPTeams",
+    "CommDKPZSumBank",
+  ].sort();
+
+  const forkPrefixes = extractLegacyPrefixes(commSrc);
+  assert.deepEqual(
+    forkPrefixes,
+    EXPECTED_LEGACY_PREFIXES,
+    "Legacy RegisterComm prefix list drifted from CommunityDKPForever"
+  );
+
+  // Compare directly against upstream CommunityDKPForever copy if present on disk
+  const UPSTREAM_DIR =
+    "C:\\Program Files (x86)\\World of Warcraft\\_forever_\\Interface\\AddOns\\CommunityDKPForever";
+  let upstreamChecked = false;
+  if (fs.existsSync(UPSTREAM_DIR)) {
+    const upComm = fs.readFileSync(path.join(UPSTREAM_DIR, "Modules", "comm.lua"), "utf8");
+    const upPrefixes = extractLegacyPrefixes(upComm);
+    assert.deepEqual(
+      forkPrefixes,
+      upPrefixes,
+      "Legacy RegisterComm prefixes differ from local CommunityDKPForever"
+    );
+    upstreamChecked = true;
+  }
+
+  assert.ok(
+    journalSrc.includes('GS.SCHEMA, GS.PREFIX, GS.MIN_BUILD = 1, "CDKPF-GSync", 1020091'),
+    "GuildSync schema/prefix/minBuild drifted"
+  );
+  assert.ok(engineSrc.includes("local ENVELOPE_VERSION = 1"), "GuildSync ENVELOPE_VERSION drifted");
+  assert.ok(
+    wireSrc.includes('Wire.PREFIXES = { CTL = "CDKPF-Ctl", OP = "CDKPF-Op", SYNC = "CDKPF-Sync", RAID = "CDKPF-Raid" }'),
+    "PRM.Wire prefixes drifted"
+  );
+  assert.ok(announceSrc.includes('local PREFIX = "CDKPF-Loot"'), "LootDrop prefix drifted");
+  assert.ok(coreSrc.includes("core.BuildNumber = 1020400"), "core.BuildNumber must stay 1020400");
+  assert.ok(
+    /core\.SemVer\s*=\s*"v\d+\.\d+\.\d+"/.test(coreSrc),
+    "core.SemVer must match vX.Y.Z"
+  );
+  assert.ok(
+    commSrc.includes("IsUpstreamCDKPBuild") &&
+      commSrc.includes("if not remoteBuild or IsUpstreamCDKPBuild(remoteBuild)"),
+    "comm.lua must suppress false out-of-date warnings from upstream 1.x CommunityDKPForever builds"
+  );
+
+  return `${forkPrefixes.length} legacy prefixes + CDKPF-GSync/Loot/PRM verified (BuildNumber=1020400${upstreamChecked ? ", matched CommunityDKPForever on disk" : ""})`;
 });
 
 if (failures.length > 0) {

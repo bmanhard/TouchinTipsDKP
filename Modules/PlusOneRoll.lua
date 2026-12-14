@@ -98,6 +98,7 @@ function PlusOne.EnsureDB()
 	if type(db.config) ~= "table" then db.config = {} end
 	if db.config.duration == nil then db.config.duration = PlusOne.DEFAULT_DURATION end
 	if db.config.srUsesPlusOne == nil then db.config.srUsesPlusOne = false end
+	if db.config.maxSRPerPlayer == nil then db.config.maxSRPerPlayer = 2 end
 	return db
 end
 
@@ -328,9 +329,10 @@ local state = {
 PlusOne._state = state
 
 local RefreshWindow -- forward declaration
+local RefreshSRWindow -- forward declaration
 
 -------------------------------------
--- +1 Counters & Soft-Reserves
+-- +1 Counters & Soft-Reserves (2x SR)
 -------------------------------------
 function PlusOne.GetPlusOne(player)
 	local db = PlusOne.EnsureDB()
@@ -372,52 +374,53 @@ local function BuildItemRecord(item)
 		displayName = name or link,
 		link = link,
 		icon = icon,
+		count = 1,
 	}
 end
 
-function PlusOne.RecordSoftRes(player, item)
-	local db = PlusOne.EnsureDB()
-	local norm = PlusOne.NormalizeName(player)
-	if not norm then return false, "invalid_player" end
-	local rec = BuildItemRecord(item)
-	if not rec then return false, "invalid_item" end
-
-	local key = FindPlayerKey(db.softRes, norm) or norm
-	if type(db.softRes[key]) ~= "table" then
-		db.softRes[key] = {}
+local function NormalizePlayerSRList(stored)
+	if type(stored) ~= "table" then
+		if type(stored) == "number" or (type(stored) == "string" and stored ~= "") then
+			local r = BuildItemRecord(stored)
+			return r and { r } or {}
+		end
+		return {}
 	end
-	local list = db.softRes[key]
-	-- Normalize if someone stored a single entry table instead of a list
-	if list.itemID ~= nil or list.itemName ~= nil then
-		list = { list }
-		db.softRes[key] = list
+	if stored.itemID ~= nil or stored.itemName ~= nil or stored.link ~= nil then
+		if stored.count == nil then stored.count = 1 end
+		return { stored }
 	end
-
-	for _, existing in ipairs(list) do
-		if type(existing) == "table" then
-			if rec.itemID and existing.itemID and tonumber(existing.itemID) == tonumber(rec.itemID) then
-				return true, existing
-			end
-			if rec.itemName and existing.itemName and existing.itemName:lower() == rec.itemName then
-				return true, existing
-			end
+	local out = {}
+	for _, entry in ipairs(stored) do
+		if type(entry) == "table" then
+			if entry.count == nil then entry.count = 1 end
+			tinsert(out, entry)
+		elseif type(entry) == "number" or (type(entry) == "string" and entry ~= "") then
+			local r = BuildItemRecord(entry)
+			if r then tinsert(out, r) end
 		end
 	end
+	return out
+end
 
-	tinsert(list, rec)
-	-- Re-promote any matching active MS roller to SR if rolling right now
-	if state.active then
-		local pLower = key:lower()
-		for _, r in ipairs(state.rollers) do
-			if r.playerKey == pLower and r.low == 1 and r.high == 100 then
-				if PlusOne.HasSoftRes(key, state) then
-					r.tier = "SR"
-				end
-			end
+local function ExtractTargetItem(item)
+	local targetID, targetNameLower
+	if type(item) == "table" then
+		targetID = tonumber(item.itemID or item.id)
+		local tn = item.itemNameLower or item.itemName
+		targetNameLower = type(tn) == "string" and tn ~= "" and tn:lower() or nil
+		local link = item.itemLink or item.link
+		if (not targetID or not targetNameLower) and type(link) == "string" then
+			local n, _, _, id = PlusOne.ParseItem(link)
+			targetID = targetID or id
+			targetNameLower = targetNameLower or (n and n:lower() or nil)
 		end
+	else
+		local n, _, _, id = PlusOne.ParseItem(item)
+		targetID = id
+		targetNameLower = n and n:lower() or nil
 	end
-	if RefreshWindow then RefreshWindow() end
-	return true, rec
+	return targetID, targetNameLower
 end
 
 local function EntryMatchesItem(entry, itemID, itemNameLower)
@@ -440,66 +443,237 @@ local function EntryMatchesItem(entry, itemID, itemNameLower)
 	elseif type(entry) == "number" then
 		return itemID ~= nil and tonumber(entry) == tonumber(itemID)
 	elseif type(entry) == "string" and entry ~= "" then
-		local eid, ename
-		local n, _, _, id = PlusOne.ParseItem(entry)
-		eid = id
-		ename = n and n:lower() or entry:lower()
+		local n, _, _, eid = PlusOne.ParseItem(entry)
+		local ename = n and n:lower() or entry:lower()
 		if eid and itemID and tonumber(eid) == tonumber(itemID) then return true end
 		if ename and itemNameLower and ename == itemNameLower then return true end
 	end
 	return false
 end
 
+function PlusOne.GetPlayerTotalSRCount(player)
+	local db = PlusOne.EnsureDB()
+	local norm = PlusOne.NormalizeName(player)
+	if not norm then return 0 end
+	local key = FindPlayerKey(db.softRes, norm)
+	if not key then return 0 end
+	local list = NormalizePlayerSRList(db.softRes[key])
+	local total = 0
+	for _, entry in ipairs(list) do
+		total = total + max(1, floor(tonumber(entry.count) or 1))
+	end
+	return total
+end
+
+function PlusOne.GetTotalSRCount()
+	local db = PlusOne.EnsureDB()
+	local total = 0
+	for _, stored in pairs(db.softRes) do
+		local list = NormalizePlayerSRList(stored)
+		for _, entry in ipairs(list) do
+			total = total + max(1, floor(tonumber(entry.count) or 1))
+		end
+	end
+	return total
+end
+
+function PlusOne.GetSoftResCount(player, item)
+	local db = PlusOne.EnsureDB()
+	local norm = PlusOne.NormalizeName(player)
+	if not norm then return 0, nil end
+	local key = FindPlayerKey(db.softRes, norm)
+	if not key then return 0, nil end
+	local targetID, targetNameLower = ExtractTargetItem(item)
+	if not targetID and not targetNameLower then return 0, nil end
+	local list = NormalizePlayerSRList(db.softRes[key])
+	local count, matched = 0, nil
+	for _, entry in ipairs(list) do
+		if EntryMatchesItem(entry, targetID, targetNameLower) then
+			count = count + max(1, floor(tonumber(entry.count) or 1))
+			matched = matched or entry
+		end
+	end
+	return count, matched
+end
+
 function PlusOne.HasSoftRes(player, item)
+	local count, matched = PlusOne.GetSoftResCount(player, item)
+	if count > 0 then
+		return true, matched, count
+	end
+	return false
+end
+
+function PlusOne.GetItemSoftReservers(item)
+	local db = PlusOne.EnsureDB()
+	local targetID, targetNameLower = ExtractTargetItem(item)
+	if not targetID and not targetNameLower then return {} end
+	local out = {}
+	for player, stored in pairs(db.softRes) do
+		local list = NormalizePlayerSRList(stored)
+		local count = 0
+		for _, entry in ipairs(list) do
+			if EntryMatchesItem(entry, targetID, targetNameLower) then
+				count = count + max(1, floor(tonumber(entry.count) or 1))
+			end
+		end
+		if count > 0 then
+			tinsert(out, { player = player, count = count })
+		end
+	end
+	tsort(out, function(a, b) return a.player:lower() < b.player:lower() end)
+	return out
+end
+
+local function SyncActiveRollersForPlayer(playerKey)
+	if not state.active then return end
+	local pLower = playerKey:lower()
+	local srCount = PlusOne.GetSoftResCount(playerKey, state)
+	for _, r in ipairs(state.rollers) do
+		if r.playerKey == pLower and r.low == 1 and r.high == 100 then
+			if srCount > 0 then
+				r.tier = "SR"
+				r.srCount = srCount
+			else
+				r.tier = "MS"
+				r.srCount = 0
+			end
+		end
+	end
+	tsort(state.rollers, PlusOne.CompareRollers)
+end
+
+function PlusOne.RecordSoftRes(player, item, opts)
+	local db = PlusOne.EnsureDB()
+	local norm = PlusOne.NormalizeName(player)
+	if not norm then return false, "invalid_player" end
+	local rec = BuildItemRecord(item)
+	if not rec then return false, "invalid_item" end
+
+	local key = FindPlayerKey(db.softRes, norm) or norm
+	local list = NormalizePlayerSRList(db.softRes[key])
+	db.softRes[key] = list
+
+	local maxCap = (opts and opts.ignoreCap) and 99 or max(1, floor(tonumber(db.config.maxSRPerPlayer) or 2))
+	local used = 0
+	for _, existing in ipairs(list) do
+		used = used + max(1, floor(tonumber(existing.count) or 1))
+	end
+	if used >= maxCap then
+		return false, "sr_cap_reached"
+	end
+
+	for _, existing in ipairs(list) do
+		if type(existing) == "table" then
+			local same = false
+			if rec.itemID and existing.itemID and tonumber(existing.itemID) == tonumber(rec.itemID) then
+				same = true
+			elseif rec.itemName and existing.itemName and existing.itemName:lower() == rec.itemName then
+				same = true
+			end
+			if same then
+				existing.count = max(1, floor(tonumber(existing.count) or 1)) + 1
+				SyncActiveRollersForPlayer(key)
+				if RefreshWindow then RefreshWindow() end
+				if RefreshSRWindow then RefreshSRWindow() end
+				return true, existing
+			end
+		end
+	end
+
+	rec.count = 1
+	tinsert(list, rec)
+	SyncActiveRollersForPlayer(key)
+	if RefreshWindow then RefreshWindow() end
+	if RefreshSRWindow then RefreshSRWindow() end
+	return true, rec
+end
+
+function PlusOne.RemoveSoftRes(player, item)
 	local db = PlusOne.EnsureDB()
 	local norm = PlusOne.NormalizeName(player)
 	if not norm then return false end
 	local key = FindPlayerKey(db.softRes, norm)
 	if not key then return false end
-	local stored = db.softRes[key]
-	if stored == nil then return false end
 
-	local targetID, targetNameLower
-	if type(item) == "table" then
-		targetID = tonumber(item.itemID)
-		local tn = item.itemNameLower or item.itemName
-		targetNameLower = type(tn) == "string" and tn ~= "" and tn:lower() or nil
-		if not targetID and type(item.itemLink) == "string" then
-			local n, _, _, id = PlusOne.ParseItem(item.itemLink)
-			targetID = id
-			targetNameLower = targetNameLower or (n and n:lower() or nil)
-		end
-	else
-		local n, _, _, id = PlusOne.ParseItem(item)
-		targetID = id
-		targetNameLower = n and n:lower() or nil
+	if item == nil or item == "" then
+		db.softRes[key] = nil
+		SyncActiveRollersForPlayer(key)
+		if RefreshWindow then RefreshWindow() end
+		if RefreshSRWindow then RefreshSRWindow() end
+		return true
 	end
 
+	local targetID, targetNameLower = ExtractTargetItem(item)
 	if not targetID and not targetNameLower then return false end
-
-	if type(stored) == "table" then
-		if stored.itemID ~= nil or stored.itemName ~= nil or stored.link ~= nil then
-			if EntryMatchesItem(stored, targetID, targetNameLower) then
-				return true, stored
-			end
-		end
-		for _, entry in ipairs(stored) do
-			if EntryMatchesItem(entry, targetID, targetNameLower) then
-				return true, entry
-			end
-		end
-	else
-		if EntryMatchesItem(stored, targetID, targetNameLower) then
-			return true, stored
+	local list = NormalizePlayerSRList(db.softRes[key])
+	local removed = false
+	for i = #list, 1, -1 do
+		if EntryMatchesItem(list[i], targetID, targetNameLower) then
+			table.remove(list, i)
+			removed = true
 		end
 	end
-	return false
+	if #list == 0 then
+		db.softRes[key] = nil
+	else
+		db.softRes[key] = list
+	end
+	if removed then
+		SyncActiveRollersForPlayer(key)
+		if RefreshWindow then RefreshWindow() end
+		if RefreshSRWindow then RefreshSRWindow() end
+	end
+	return removed
+end
+
+function PlusOne.ConsumeSoftRes(player, item)
+	local db = PlusOne.EnsureDB()
+	local norm = PlusOne.NormalizeName(player)
+	if not norm then return false, 0 end
+	local key = FindPlayerKey(db.softRes, norm)
+	if not key then return false, 0 end
+	local targetID, targetNameLower = ExtractTargetItem(item)
+	if not targetID and not targetNameLower then return false, 0 end
+
+	local list = NormalizePlayerSRList(db.softRes[key])
+	for i, entry in ipairs(list) do
+		if EntryMatchesItem(entry, targetID, targetNameLower) then
+			local c = max(1, floor(tonumber(entry.count) or 1))
+			local rem = max(0, c - 1)
+			if rem > 0 then
+				entry.count = rem
+			else
+				table.remove(list, i)
+			end
+			if #list == 0 then
+				db.softRes[key] = nil
+			else
+				db.softRes[key] = list
+			end
+			SyncActiveRollersForPlayer(key)
+			if RefreshWindow then RefreshWindow() end
+			if RefreshSRWindow then RefreshSRWindow() end
+			return true, rem
+		end
+	end
+	return false, 0
 end
 
 function PlusOne.ClearSoftRes()
 	local db = PlusOne.EnsureDB()
 	db.softRes = {}
+	if state.active then
+		for _, r in ipairs(state.rollers) do
+			if r.tier == "SR" then
+				r.tier = "MS"
+				r.srCount = 0
+			end
+		end
+		tsort(state.rollers, PlusOne.CompareRollers)
+	end
 	if RefreshWindow then RefreshWindow() end
+	if RefreshSRWindow then RefreshSRWindow() end
 	return true
 end
 
@@ -514,12 +688,14 @@ function PlusOne.ResetSession(clearSR)
 		r.plusOne = 0
 	end
 	if RefreshWindow then RefreshWindow() end
+	if RefreshSRWindow then RefreshSRWindow() end
 	return true
 end
 
 function PlusOne.SetSRUsesPlusOne(enabled)
 	local db = PlusOne.EnsureDB()
 	db.config.srUsesPlusOne = enabled and true or false
+	tsort(state.rollers, PlusOne.CompareRollers)
 	if RefreshWindow then RefreshWindow() end
 	return db.config.srUsesPlusOne
 end
@@ -673,10 +849,11 @@ end
 local function FormatTierBadge(entry)
 	if entry.tier == "SR" then
 		local db = PlusOne.EnsureDB()
+		local mult = (tonumber(entry.srCount) or 1) > 1 and (" x" .. tostring(entry.srCount)) or ""
 		if db.config.srUsesPlusOne then
-			return "SR +" .. tostring(entry.plusOne or 0)
+			return "SR" .. mult .. " +" .. tostring(entry.plusOne or 0)
 		end
-		return "SR"
+		return "SR" .. mult
 	elseif entry.tier == "MS" then
 		return "MS +" .. tostring(entry.plusOne or 0)
 	else
@@ -696,6 +873,9 @@ function PlusOne.SetActiveItem(itemInput)
 		state.itemID = nil
 		state.itemKey = nil
 		state.itemIcon = nil
+		if not state.active and #state.rollers == 0 then
+			state.selectedPlayer = nil
+		end
 		if RefreshWindow then RefreshWindow() end
 		return false
 	end
@@ -705,6 +885,14 @@ function PlusOne.SetActiveItem(itemInput)
 	state.itemID = id
 	state.itemKey = key
 	state.itemIcon = icon
+	if not state.active and #state.rollers == 0 then
+		local reservers = PlusOne.GetItemSoftReservers(state)
+		if #reservers == 1 then
+			state.selectedPlayer = reservers[1].player
+		else
+			state.selectedPlayer = nil
+		end
+	end
 	if RefreshWindow then RefreshWindow() end
 	return true
 end
@@ -791,10 +979,22 @@ function PlusOne.StartRoll(itemInput, durationSec, opts)
 
 	if not (opts and opts.silent) then
 		local itemText = state.itemLink or state.itemName
-		SafeSendChat(
-			string.format("[TouchinTips] Rolling %s — MS: /roll 100 | OS: /roll 99 (MS > OS +1)", itemText),
-			"RAID_WARNING"
-		)
+		local reservers = PlusOne.GetItemSoftReservers(state)
+		if #reservers > 0 then
+			local names = {}
+			for _, r in ipairs(reservers) do
+				tinsert(names, r.count > 1 and (r.player .. " (x" .. tostring(r.count) .. ")") or r.player)
+			end
+			SafeSendChat(
+				string.format("[TouchinTips] Rolling %s — SR (%s): /roll 100 | Open MS (/roll 100) & OS (/roll 99) if SRs pass", itemText, table.concat(names, ", ")),
+				"RAID_WARNING"
+			)
+		else
+			SafeSendChat(
+				string.format("[TouchinTips] Rolling %s — MS: /roll 100 | OS: /roll 99 (MS > OS +1)", itemText),
+				"RAID_WARNING"
+			)
+		end
 		if _G.C_Timer and type(_G.C_Timer.After) == "function" then
 			if dur >= 6 then
 				for rem = 3, 1, -1 do
@@ -833,24 +1033,46 @@ function PlusOne.ProcessSystemRoll(text)
 	end
 
 	local pKey = player:lower()
-	if state.seen[pKey] then
+	local srCount = (tier == "SR") and max(1, PlusOne.GetSoftResCount(player, state)) or 0
+	local maxRolls = (tier == "SR") and srCount or 1
+	local prevRolls = tonumber(state.seen[pKey]) or 0
+	if prevRolls >= maxRolls then
 		return false, "duplicate"
 	end
-	state.seen[pKey] = true
-	state.seqCounter = state.seqCounter + 1
+	state.seen[pKey] = prevRolls + 1
 
-	local entry = {
-		player = player,
-		playerKey = pKey,
-		class = classToken,
-		tier = tier,
-		plusOne = PlusOne.GetPlusOne(player),
-		roll = parsed.roll,
-		low = parsed.low,
-		high = parsed.high,
-		seq = state.seqCounter,
-	}
-	tinsert(state.rollers, entry)
+	local entry
+	if prevRolls == 0 then
+		state.seqCounter = state.seqCounter + 1
+		entry = {
+			player = player,
+			playerKey = pKey,
+			class = classToken,
+			tier = tier,
+			srCount = srCount,
+			plusOne = PlusOne.GetPlusOne(player),
+			roll = parsed.roll,
+			rolls = { parsed.roll },
+			low = parsed.low,
+			high = parsed.high,
+			seq = state.seqCounter,
+		}
+		tinsert(state.rollers, entry)
+	else
+		for _, r in ipairs(state.rollers) do
+			if r.playerKey == pKey then
+				entry = r
+				break
+			end
+		end
+		if not entry then
+			return false, "duplicate"
+		end
+		entry.rolls = entry.rolls or { entry.roll }
+		tinsert(entry.rolls, parsed.roll)
+		entry.roll = max(tonumber(entry.roll) or 0, parsed.roll)
+		entry.srCount = srCount
+	end
 	tsort(state.rollers, PlusOne.CompareRollers)
 
 	if RefreshWindow then RefreshWindow() end
@@ -954,6 +1176,68 @@ local function AppendHistory(db, player, itemLink, itemID, modeLabel, delta, plu
 	}
 	tinsert(db.history, rec)
 	return rec
+end
+
+function PlusOne.AwardSR(winner, item, note, opts)
+	local db = PlusOne.EnsureDB()
+	local normWinner, resolvedItem = ResolveAwardTarget(winner, item)
+	if not normWinner then
+		local reservers = PlusOne.GetItemSoftReservers(resolvedItem or state)
+		if #reservers == 1 then
+			normWinner = reservers[1].player
+			if not resolvedItem then
+				resolvedItem = state.itemLink or state.itemName
+			end
+		end
+	end
+	if not normWinner then
+		if not (opts and opts.silent) then SafePrint("Select or specify a winner first.") end
+		return nil, "no_winner"
+	end
+	local name, link, _, id = PlusOne.ParseItem(resolvedItem or "Item")
+	local displayItem = link or name or tostring(resolvedItem or "Item")
+
+	local useP1 = (db.config.srUsesPlusOne == true)
+	local newVal, storedName, delta
+	if useP1 then
+		newVal, storedName = PlusOne.AdjustPlusOne(normWinner, 1)
+		delta = 1
+	else
+		storedName = FindPlayerKey(db.plusOnes, normWinner) or FindPlayerKey(db.softRes, normWinner) or normWinner
+		newVal = PlusOne.GetPlusOne(storedName)
+		delta = 0
+	end
+
+	PlusOne.ConsumeSoftRes(storedName, resolvedItem or state)
+	local hist = AppendHistory(db, storedName, displayItem, id, "SR", delta, newVal, note)
+
+	if state.active then
+		state.rollToken = state.rollToken + 1
+		state.active = false
+	end
+
+	if not (opts and opts.silent) then
+		if delta == 1 then
+			SafeSendChat(
+				string.format("[TouchinTips] Awarded %s to %s (SR +1, now +%d).", displayItem, storedName, newVal),
+				"RAID_WARNING"
+			)
+		else
+			SafeSendChat(
+				string.format("[TouchinTips] Awarded %s to %s (SR, +%d unchanged).", displayItem, storedName, newVal),
+				"RAID_WARNING"
+			)
+		end
+	end
+
+	local mlOk, mlReason = TryGiveMasterLoot(storedName, displayItem)
+	if not mlOk and mlReason == "candidate_not_eligible" and not (opts and opts.silent) then
+		SafePrint("Master Loot could not deliver to " .. tostring(storedName) .. " (ineligible or out of range).")
+	end
+
+	if RefreshWindow then RefreshWindow() end
+	if RefreshSRWindow then RefreshSRWindow() end
+	return newVal, hist
 end
 
 function PlusOne.AwardMS(winner, item, note, opts)
@@ -1224,11 +1508,17 @@ RefreshWindow = function()
 			f.StartBtn:SetText("Start Roll (" .. tostring(dur) .. "s)")
 		end
 	end
+	if f.SRCheck then
+		f.SRCheck:SetChecked(db.config.srUsesPlusOne == true)
+	end
+	if f.SRMgrBtn then
+		f.SRMgrBtn:SetText("Soft Reserves (" .. tostring(PlusOne.GetTotalSRCount()) .. ")")
+	end
 	UpdateControlTimers(f)
 
 	-- Sync rollers list
 	local sorted = PlusOne.GetSortedRollers()
-	-- Keep selection if still present, otherwise auto-select #1
+	-- Keep selection if still present, otherwise auto-select #1 (or uncontested SR holder)
 	local selFound = false
 	if state.selectedPlayer then
 		local sl = state.selectedPlayer:lower()
@@ -1239,14 +1529,47 @@ RefreshWindow = function()
 				break
 			end
 		end
+		if not selFound and #sorted == 0 and state.itemLink then
+			for _, res in ipairs(PlusOne.GetItemSoftReservers(state)) do
+				if res.player:lower() == sl then
+					selFound = true
+					state.selectedPlayer = res.player
+					break
+				end
+			end
+		end
 	end
 	if not selFound then
-		state.selectedPlayer = sorted[1] and sorted[1].player or nil
+		if sorted[1] then
+			state.selectedPlayer = sorted[1].player
+		elseif state.itemLink then
+			local reservers = PlusOne.GetItemSoftReservers(state)
+			state.selectedPlayer = (#reservers == 1) and reservers[1].player or nil
+		else
+			state.selectedPlayer = nil
+		end
 	end
 
 	if f.StatusText then
 		if #sorted == 0 then
-			f.StatusText:SetText(state.active and "Waiting for rolls..." or "Ready")
+			if state.active then
+				f.StatusText:SetText("Waiting for rolls...")
+			else
+				local reservers = state.itemLink and PlusOne.GetItemSoftReservers(state) or {}
+				if #reservers == 1 then
+					local r1 = reservers[1]
+					local lbl = r1.count > 1 and (r1.player .. " (x" .. tostring(r1.count) .. ")") or r1.player
+					f.StatusText:SetText("UNCONTESTED SR: " .. lbl .. " — click Award SR or Start Roll")
+				elseif #reservers > 1 then
+					local labels = {}
+					for _, r in ipairs(reservers) do
+						tinsert(labels, r.count > 1 and (r.player .. " (x" .. tostring(r.count) .. ")") or r.player)
+					end
+					f.StatusText:SetText("SR (" .. tostring(#reservers) .. "): " .. table.concat(labels, ", "))
+				else
+					f.StatusText:SetText("Ready · MS: /roll 100 | OS: /roll 99")
+				end
+			end
 		else
 			local top, isTie = PlusOne.GetTopContenders(sorted)
 			if isTie then
@@ -1287,20 +1610,20 @@ RefreshWindow = function()
 
 					row.NameText = W.CreateText(row, "caption", "", "LEFT")
 					row.NameText:SetPoint("LEFT", row, "LEFT", 6, 0)
-					row.NameText:SetWidth(144)
+					row.NameText:SetWidth(140)
 					if row.NameText.SetWordWrap then row.NameText:SetWordWrap(false) end
 
 					row.TierText = W.CreateText(row, "caption", "", "CENTER")
-					row.TierText:SetPoint("LEFT", row, "LEFT", 150, 0)
-					row.TierText:SetWidth(60)
+					row.TierText:SetPoint("LEFT", row, "LEFT", 146, 0)
+					row.TierText:SetWidth(66)
 
 					row.PlusOneText = W.CreateText(row, "caption", "", "CENTER", "textMuted")
 					row.PlusOneText:SetPoint("LEFT", row, "LEFT", 212, 0)
-					row.PlusOneText:SetWidth(34)
+					row.PlusOneText:SetWidth(32)
 
 					row.RollText = W.CreateText(row, "caption", "", "RIGHT")
-					row.RollText:SetPoint("LEFT", row, "LEFT", 248, 0)
-					row.RollText:SetWidth(74)
+					row.RollText:SetPoint("LEFT", row, "LEFT", 244, 0)
+					row.RollText:SetWidth(84)
 
 					row.PlusBtn = W.CreateButton(row, "+1", function(btn)
 						local p = btn:GetParent().playerName
@@ -1332,7 +1655,11 @@ RefreshWindow = function()
 				local tc = GetTierColor(entry)
 				row.TierText:SetTextColor(tc[1], tc[2], tc[3], tc[4] or 1)
 				row.PlusOneText:SetText("+" .. tostring(entry.plusOne or 0))
-				row.RollText:SetText(string.format("%d (%d-%d)", entry.roll, entry.low, entry.high))
+				if entry.rolls and #entry.rolls > 1 then
+					row.RollText:SetText(string.format("%d [%s]", entry.roll, table.concat(entry.rolls, ",")))
+				else
+					row.RollText:SetText(string.format("%d (%d-%d)", entry.roll, entry.low, entry.high))
+				end
 				if W and W.SetRowSelected then
 					W.SetRowSelected(row, state.selectedPlayer and entry.playerKey == state.selectedPlayer:lower())
 				end
@@ -1354,6 +1681,24 @@ RefreshWindow = function()
 	end
 end
 
+local srFrame
+
+local function HookChatInsertLinkOnce()
+	if PlusOne._insertHooked or type(_G.hooksecurefunc) ~= "function" then return end
+	PlusOne._insertHooked = true
+	_G.hooksecurefunc("ChatEdit_InsertLink", function(text)
+		if type(text) ~= "string" or IsSecret(text) then return end
+		if srFrame and srFrame.ItemEdit and srFrame.ItemEdit:IsVisible() and srFrame.ItemEdit:HasFocus() then
+			srFrame.ItemEdit:SetText(text)
+			return
+		end
+		if winFrame and winFrame.ItemEdit and winFrame.ItemEdit:IsVisible() and winFrame.ItemEdit:HasFocus() then
+			winFrame.ItemEdit:SetText(text)
+			PlusOne.SetActiveItem(text)
+		end
+	end)
+end
+
 local function CreatePlusOneWindow()
 	if winFrame then return winFrame end
 	if type(_G.CreateFrame) ~= "function" or not CommDKP.CreateForeverWindow or not CommDKP.Widgets then
@@ -1367,7 +1712,7 @@ local function CreatePlusOneWindow()
 		"TouchinTipsPlusOneWindow",
 		UI_W,
 		UI_H,
-		"TouchinTips MS > OS (+1)",
+		"TouchinTips SR & MS > OS (+1)",
 		{ group = "plusone" }
 	)
 	winFrame = f
@@ -1433,18 +1778,7 @@ local function CreatePlusOneWindow()
 	end)
 	W.StyleEditBox(itemEdit, { placeholder = "Shift-click, paste link, or item ID..." })
 	f.ItemEdit = itemEdit
-
-	if type(_G.hooksecurefunc) == "function" and not f.cdkpInsertHooked then
-		f.cdkpInsertHooked = true
-		_G.hooksecurefunc("ChatEdit_InsertLink", function(text)
-			if winFrame and winFrame.ItemEdit and winFrame.ItemEdit:IsVisible() and winFrame.ItemEdit:HasFocus() then
-				if type(text) == "string" and not IsSecret(text) then
-					winFrame.ItemEdit:SetText(text)
-					PlusOne.SetActiveItem(text)
-				end
-			end
-		end)
-	end
+	HookChatInsertLinkOnce()
 
 	local setBtn = W.CreateButton(ib, "Set", function()
 		PlusOne.SetActiveItem(itemEdit:GetText())
@@ -1547,8 +1881,14 @@ local function CreatePlusOneWindow()
 	bar.Holder:SetPoint("RIGHT", cb, "RIGHT", -8, 0)
 	f.TimerBar = bar
 
+	local srCheck = W.CreateCheckbox(cb, nil, "SR uses +1", function(self)
+		PlusOne.SetSRUsesPlusOne(self:GetChecked())
+	end)
+	srCheck:SetPoint("TOPLEFT", cb, "TOPLEFT", 8, -36)
+	f.SRCheck = srCheck
+
 	local statusText = W.CreateText(cb, "caption", "Ready · MS: /roll 100 | OS: /roll 99", "LEFT", "textMuted")
-	statusText:SetPoint("TOPLEFT", cb, "TOPLEFT", 8, -40)
+	statusText:SetPoint("LEFT", srCheck.Text, "RIGHT", 10, 0)
 	statusText:SetPoint("RIGHT", cb, "RIGHT", -8, 0)
 	if statusText.SetWordWrap then statusText:SetWordWrap(false) end
 	f.StatusText = statusText
@@ -1564,7 +1904,7 @@ local function CreatePlusOneWindow()
 	end)
 
 	-- Card 3: Live Rollers & Award Footer
-	local rollersCard = W.CreateCard(content, "Rollers (MS +0 > MS +1 > OS)", CARD_W, 298, { footer = 64 })
+	local rollersCard = W.CreateCard(content, "Rollers (SR > MS +0 > MS +1 > OS)", CARD_W, 298, { footer = 64 })
 	rollersCard:SetPoint("TOPLEFT", ctrlCard, "BOTTOMLEFT", 0, -8)
 	local rb, rf = rollersCard.Body, rollersCard.Footer
 
@@ -1575,14 +1915,14 @@ local function CreatePlusOneWindow()
 	local hPlayer = W.CreateText(strip, "label", "Player", "LEFT")
 	hPlayer:SetPoint("LEFT", strip, "LEFT", 8, 0)
 	local hTier = W.CreateText(strip, "label", "Tier", "CENTER")
-	hTier:SetPoint("LEFT", strip, "LEFT", 154, 0)
-	hTier:SetWidth(60)
+	hTier:SetPoint("LEFT", strip, "LEFT", 150, 0)
+	hTier:SetWidth(66)
 	local hPlus = W.CreateText(strip, "label", "+1", "CENTER")
 	hPlus:SetPoint("LEFT", strip, "LEFT", 216, 0)
-	hPlus:SetWidth(34)
+	hPlus:SetWidth(32)
 	local hRoll = W.CreateText(strip, "label", "Roll", "RIGHT")
-	hRoll:SetPoint("LEFT", strip, "LEFT", 252, 0)
-	hRoll:SetWidth(74)
+	hRoll:SetPoint("LEFT", strip, "LEFT", 248, 0)
+	hRoll:SetWidth(84)
 	local hAdj = W.CreateText(strip, "label", "Adj", "CENTER")
 	hAdj:SetPoint("RIGHT", strip, "RIGHT", -16, 0)
 	hAdj:SetWidth(56)
@@ -1594,24 +1934,35 @@ local function CreatePlusOneWindow()
 	f.ScrollChild = sf.ScrollChild
 	f.RowPool = {}
 
-	-- Footer row 1: Award buttons
+	-- Footer row 1: Award buttons (SR, MS +1, OS/Prio, Clear)
+	local awardSRBtn = W.CreateButton(rf, "Award SR", function()
+		PlusOne.AwardSR(nil, nil)
+	end, { width = 92 })
+	awardSRBtn:SetPoint("TOPLEFT", rf, "TOPLEFT", 8, -6)
+
 	local awardMSBtn = W.CreateButton(rf, "Award MS (+1)", function()
 		PlusOne.AwardMS(nil, nil)
-	end, { tone = "primary", width = 128 })
-	awardMSBtn:SetPoint("TOPLEFT", rf, "TOPLEFT", 8, -6)
+	end, { tone = "primary", width = 114 })
+	awardMSBtn:SetPoint("LEFT", awardSRBtn, "RIGHT", 6, 0)
 
-	local awardOSBtn = W.CreateButton(rf, "Award OS / Prio (No +1)", function()
+	local awardOSBtn = W.CreateButton(rf, "Award OS / Prio", function()
 		PlusOne.AwardPrioOrOS(nil, nil, "OS / Tank-Healer Prio")
-	end, { width = 186 })
+	end, { width = 124 })
 	awardOSBtn:SetPoint("LEFT", awardMSBtn, "RIGHT", 6, 0)
 
 	local clearRollsBtn = W.CreateButton(rf, "Clear", function()
 		if state.active then PlusOne.StopRoll({ silent = true }) end
 		PlusOne.ClearRollers()
-	end, { width = 80 })
+	end, { width = 62 })
 	clearRollsBtn:SetPoint("LEFT", awardOSBtn, "RIGHT", 6, 0)
 
-	-- Footer row 2: Reset + Lists + Selected target
+	-- Footer row 2: Soft Reserves Manager + Reset + Print + Target
+	local srMgrBtn = W.CreateButton(rf, "Soft Reserves (0)", function()
+		if PlusOne.ToggleSRWindow then PlusOne.ToggleSRWindow() end
+	end, { width = 124 })
+	srMgrBtn:SetPoint("TOPLEFT", rf, "TOPLEFT", 8, -34)
+	f.SRMgrBtn = srMgrBtn
+
 	local resetBtn = W.CreateButton(rf, "Reset +1s", function()
 		if _G.StaticPopupDialogs then
 			_G.StaticPopupDialogs["TTDKP_PLUSONE_RESET"] = {
@@ -1633,16 +1984,16 @@ local function CreatePlusOneWindow()
 				_G.StaticPopup_Show("TTDKP_PLUSONE_RESET")
 			end
 		end
-	end, { width = 90 })
-	resetBtn:SetPoint("TOPLEFT", rf, "TOPLEFT", 8, -34)
+	end, { width = 82 })
+	resetBtn:SetPoint("LEFT", srMgrBtn, "RIGHT", 6, 0)
 
 	local listBtn = W.CreateButton(rf, "Print +1s", function()
 		PlusOne.PrintStandings()
-	end, { width = 84 })
+	end, { width = 78 })
 	listBtn:SetPoint("LEFT", resetBtn, "RIGHT", 6, 0)
 
 	local selHint = W.CreateText(rf, "caption", "No target", "RIGHT", "textMuted")
-	selHint:SetPoint("LEFT", listBtn, "RIGHT", 8, 0)
+	selHint:SetPoint("LEFT", listBtn, "RIGHT", 6, 0)
 	selHint:SetPoint("RIGHT", rf, "RIGHT", -8, 0)
 	if selHint.SetWordWrap then selHint:SetWordWrap(false) end
 	f.SelectedHint = selHint
@@ -1681,7 +2032,477 @@ function PlusOne.ToggleWindow()
 end
 
 -------------------------------------
--- Reporting & Slash Commands
+-- Soft-Reserve Bulk Importer (softres.it Gargul, CSV/TSV, Discord lines)
+-------------------------------------
+local B64_MAP = {}
+do
+	local chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+	for i = 1, #chars do
+		B64_MAP[chars:sub(i, i)] = i - 1
+	end
+	B64_MAP["-"] = 62
+	B64_MAP["_"] = 63
+end
+
+local function DecodeBase64(input)
+	if type(input) ~= "string" then return nil end
+	local clean = input:gsub("%s+", "")
+	if clean == "" then return nil end
+	local out = {}
+	local n = #clean
+	local i = 1
+	while i <= n do
+		local c1 = clean:sub(i, i)
+		local c2 = clean:sub(i + 1, i + 1)
+		local c3 = clean:sub(i + 2, i + 2)
+		local c4 = clean:sub(i + 3, i + 3)
+		if c1 == "" or c2 == "" then break end
+		local a = B64_MAP[c1]
+		local b = B64_MAP[c2]
+		if a == nil or b == nil then return nil end
+		local c = (c3 ~= "" and c3 ~= "=") and B64_MAP[c3] or nil
+		local d = (c4 ~= "" and c4 ~= "=") and B64_MAP[c4] or nil
+		if (c3 ~= "" and c3 ~= "=" and c == nil) or (c4 ~= "" and c4 ~= "=" and d == nil) then
+			return nil
+		end
+		local acc = a * 262144 + b * 4096 + (c or 0) * 64 + (d or 0)
+		tinsert(out, string.char(floor(acc / 65536) % 256))
+		if c ~= nil then
+			tinsert(out, string.char(floor(acc / 256) % 256))
+		end
+		if d ~= nil then
+			tinsert(out, string.char(acc % 256))
+		end
+		i = i + 4
+	end
+	return table.concat(out)
+end
+
+local function Utf8FromCodePoint(cp)
+	if cp < 128 then
+		return string.char(cp)
+	elseif cp < 2048 then
+		return string.char(192 + floor(cp / 64), 128 + (cp % 64))
+	elseif cp < 65536 then
+		return string.char(224 + floor(cp / 4096), 128 + (floor(cp / 64) % 64), 128 + (cp % 64))
+	elseif cp <= 1114111 then
+		return string.char(240 + floor(cp / 262144), 128 + (floor(cp / 4096) % 64), 128 + (floor(cp / 64) % 64), 128 + (cp % 64))
+	end
+	return "?"
+end
+
+local function DecodeJSON(str)
+	if type(str) ~= "string" then return nil, "not_string" end
+	local len = #str
+	local pos = 1
+
+	local function SkipWS()
+		while pos <= len do
+			local c = str:sub(pos, pos)
+			if c == " " or c == "\t" or c == "\n" or c == "\r" then
+				pos = pos + 1
+			else
+				break
+			end
+		end
+	end
+
+	local ParseValue
+
+	local function ParseString()
+		pos = pos + 1 -- skip opening "
+		local buf = {}
+		while pos <= len do
+			local c = str:sub(pos, pos)
+			if c == '"' then
+				pos = pos + 1
+				return table.concat(buf)
+			elseif c == "\\" then
+				pos = pos + 1
+				local esc = str:sub(pos, pos)
+				if esc == '"' or esc == "\\" or esc == "/" then
+					tinsert(buf, esc)
+				elseif esc == "b" then
+					tinsert(buf, "\b")
+				elseif esc == "f" then
+					tinsert(buf, "\f")
+				elseif esc == "n" then
+					tinsert(buf, "\n")
+				elseif esc == "r" then
+					tinsert(buf, "\r")
+				elseif esc == "t" then
+					tinsert(buf, "\t")
+				elseif esc == "u" then
+					local hex = str:sub(pos + 1, pos + 4)
+					local cp = tonumber(hex, 16)
+					if not cp then return nil, "bad_unicode" end
+					tinsert(buf, Utf8FromCodePoint(cp))
+					pos = pos + 4
+				else
+					tinsert(buf, esc)
+				end
+				pos = pos + 1
+			else
+				tinsert(buf, c)
+				pos = pos + 1
+			end
+		end
+		return nil, "unterminated_string"
+	end
+
+	local function ParseNumber()
+		local s, e = str:find("^%-?%d+%.?%d*[eE]?[%+%-]?%d*", pos)
+		if not s then return nil, "bad_number" end
+		local num = tonumber(str:sub(s, e))
+		pos = e + 1
+		return num
+	end
+
+	local function ParseArray()
+		pos = pos + 1 -- skip [
+		local arr = {}
+		SkipWS()
+		if str:sub(pos, pos) == "]" then
+			pos = pos + 1
+			return arr
+		end
+		while pos <= len do
+			local val, err = ParseValue()
+			if err then return nil, err end
+			tinsert(arr, val)
+			SkipWS()
+			local c = str:sub(pos, pos)
+			if c == "," then
+				pos = pos + 1
+			elseif c == "]" then
+				pos = pos + 1
+				return arr
+			else
+				return nil, "bad_array"
+			end
+		end
+		return nil, "unterminated_array"
+	end
+
+	local function ParseObject()
+		pos = pos + 1 -- skip {
+		local obj = {}
+		SkipWS()
+		if str:sub(pos, pos) == "}" then
+			pos = pos + 1
+			return obj
+		end
+		while pos <= len do
+			SkipWS()
+			if str:sub(pos, pos) ~= '"' then return nil, "expected_key" end
+			local key, kerr = ParseString()
+			if kerr then return nil, kerr end
+			SkipWS()
+			if str:sub(pos, pos) ~= ":" then return nil, "expected_colon" end
+			pos = pos + 1
+			local val, verr = ParseValue()
+			if verr then return nil, verr end
+			obj[key] = val
+			SkipWS()
+			local c = str:sub(pos, pos)
+			if c == "," then
+				pos = pos + 1
+			elseif c == "}" then
+				pos = pos + 1
+				return obj
+			else
+				return nil, "bad_object"
+			end
+		end
+		return nil, "unterminated_object"
+	end
+
+	ParseValue = function()
+		SkipWS()
+		local c = str:sub(pos, pos)
+		if c == '"' then return ParseString()
+		elseif c == "{" then return ParseObject()
+		elseif c == "[" then return ParseArray()
+		elseif c == "t" and str:sub(pos, pos + 3) == "true" then pos = pos + 4; return true
+		elseif c == "f" and str:sub(pos, pos + 4) == "false" then pos = pos + 5; return false
+		elseif c == "n" and str:sub(pos, pos + 3) == "null" then pos = pos + 4; return nil
+		elseif c == "-" or (c >= "0" and c <= "9") then return ParseNumber()
+		else return nil, "unexpected_char"
+		end
+	end
+
+	local res, err = ParseValue()
+	if err then return nil, err end
+	return res
+end
+
+local function ParseCSVLine(line, sep)
+	local fields = {}
+	local cur = {}
+	local inQuotes = false
+	local n = #line
+	local i = 1
+	while i <= n do
+		local c = line:sub(i, i)
+		if inQuotes then
+			if c == '"' then
+				if line:sub(i + 1, i + 1) == '"' then
+					tinsert(cur, '"')
+					i = i + 1
+				else
+					inQuotes = false
+				end
+			else
+				tinsert(cur, c)
+			end
+		else
+			if c == '"' then
+				inQuotes = true
+			elseif c == sep then
+				tinsert(fields, Trim(table.concat(cur)) or "")
+				cur = {}
+			else
+				tinsert(cur, c)
+			end
+		end
+		i = i + 1
+	end
+	tinsert(fields, Trim(table.concat(cur)) or "")
+	return fields
+end
+
+local function TryDecodeGargulExport(text)
+	local trimmed = Trim(text)
+	if not trimmed or trimmed == "" or trimmed:find("[\r\n]") or trimmed:find("[,;\t]") then
+		return nil
+	end
+	local raw = DecodeBase64(trimmed)
+	if not raw then return nil end
+	local LD = _G.LibStub and _G.LibStub:GetLibrary("LibDeflate", true)
+	local jsonStr
+	if LD and type(LD.DecompressZlib) == "function" then
+		local ok, decomp = pcall(LD.DecompressZlib, LD, raw)
+		if ok and type(decomp) == "string" then jsonStr = decomp end
+		if not jsonStr and type(LD.DecompressDeflate) == "function" then
+			local ok2, decomp2 = pcall(LD.DecompressDeflate, LD, raw)
+			if ok2 and type(decomp2) == "string" then jsonStr = decomp2 end
+		end
+	end
+	if not jsonStr and raw:sub(1, 1) == "{" then
+		jsonStr = raw
+	end
+	if not jsonStr then return nil end
+	local data = DecodeJSON(jsonStr)
+	if type(data) ~= "table" or type(data.softreserves) ~= "table" then
+		return nil
+	end
+	return data
+end
+
+local function TryParseCSVOrTSV(lines)
+	if #lines == 0 then return nil end
+	local first = lines[1]
+	local sep = first:find("\t", 1, true) and "\t" or (first:find(",", 1, true) and "," or nil)
+	if not sep then return nil end
+
+	local headerFields = ParseCSVLine(first, sep)
+	local colMap = {}
+	for idx, col in ipairs(headerFields) do
+		colMap[col:lower():gsub("[%s_%-]", "")] = idx
+	end
+	local itemCol = colMap.itemid or colMap.item
+	local nameCol = colMap.name or colMap.character or colMap.player or colMap.attendee or colMap.raider
+	local plusCol = colMap.plus or colMap.plusones or colMap.plusone
+	if not (itemCol and nameCol) then
+		return nil
+	end
+
+	local parsed = {}
+	for i = 2, #lines do
+		local row = ParseCSVLine(lines[i], sep)
+		local pName = Trim(row[nameCol])
+		local itemVal = Trim(row[itemCol])
+		local plusVal = plusCol and tonumber(row[plusCol]) or nil
+		if pName and pName ~= "" and itemVal and itemVal ~= "" then
+			tinsert(parsed, { player = pName, item = itemVal, plusOnes = plusVal })
+		end
+	end
+	return parsed, (#lines >= 2 and sep == "\t" and "tsv" or "csv")
+end
+
+local function ParsePlainLine(line)
+	local s = Trim(line)
+	if not s or s == "" then return nil end
+	if s:sub(1, 1) == "#" or s:sub(1, 2) == "//" then return nil end
+
+	-- 1) Tab-separated headerless: Player\tItem1, Item2
+	local tPlayer, tRest = s:match("^([^\t]+)\t+(.+)$")
+	if tPlayer and tRest then
+		return Trim(tPlayer), Trim(tRest)
+	end
+
+	-- 2) Colon/Dash separator: "Player - Item" or "Player: Item" (allows spaces in Forever names)
+	local sepPlayer, sepRest = s:match("^(.-)%s+[%-%–—:]%s+(.+)$")
+	if not (sepPlayer and sepRest) then
+		sepPlayer, sepRest = s:match("^([^:]+):%s*(.+)$")
+	end
+	if sepPlayer and sepRest and Trim(sepPlayer) ~= "" and Trim(sepRest) ~= "" then
+		return Trim(sepPlayer), Trim(sepRest)
+	end
+
+	-- 3) Comma-separated headerless: Player,Item
+	local cPlayer, cRest = s:match("^([^,]+),%s*(.+)$")
+	if cPlayer and cRest and not cPlayer:find("^%d+$") then
+		return Trim(cPlayer), Trim(cRest)
+	end
+
+	-- 4) Existing ParseSRAddArgs fallback (item link / quoted name / trailing numeric ID)
+	local p, item = nil, nil
+	local linkStart = s:find("|c%x%x%x%x%x%x%x%x|Hitem:") or s:find("|Hitem:")
+	if linkStart and linkStart > 1 then
+		p = Trim(s:sub(1, linkStart - 1))
+		item = Trim(s:sub(linkStart))
+	else
+		local qp, qi = s:match('^"([^"]+)"%s+(.+)$')
+		if qp and qi then
+			p, item = Trim(qp), Trim(qi)
+		else
+			local pn, idStr = s:match("^(.-)%s+(%d+)$")
+			if pn and idStr and Trim(pn) ~= "" then
+				p, item = Trim(pn), idStr
+			end
+		end
+	end
+	if p and item and p ~= "" and item ~= "" then
+		return p, item
+	end
+	return nil
+end
+
+local function SplitMultiItems(rest)
+	local items = {}
+	if type(rest) ~= "string" then return items end
+	-- Preserve item links intact when splitting on comma/semicolon/slash
+	local pos = 1
+	local n = #rest
+	local cur = {}
+	local inLink = false
+	while pos <= n do
+		if rest:sub(pos, pos + 6) == "|Hitem:" then
+			inLink = true
+		elseif inLink and rest:sub(pos, pos + 1) == "|r" then
+			inLink = false
+		elseif inLink and rest:sub(pos, pos + 1) == "|h" and not rest:sub(pos + 2):find("^%[") then
+			inLink = false
+		end
+		local c = rest:sub(pos, pos)
+		if not inLink and (c == "," or c == ";" or c == "|") then
+			local tok = Trim(table.concat(cur))
+			if tok and tok ~= "" then tinsert(items, tok) end
+			cur = {}
+		else
+			tinsert(cur, c)
+		end
+		pos = pos + 1
+	end
+	local last = Trim(table.concat(cur))
+	if last and last ~= "" then tinsert(items, last) end
+	if #items == 0 and Trim(rest) ~= "" then
+		tinsert(items, Trim(rest))
+	end
+	return items
+end
+
+function PlusOne.ImportSoftResText(rawText, opts)
+	local text = Trim(type(rawText) == "string" and rawText or "")
+	if not text or text == "" then
+		return false, "empty"
+	end
+
+	local entries = {}
+	local fmt = "lines"
+
+	local gargul = TryDecodeGargulExport(text)
+	if gargul then
+		fmt = "gargul"
+		for _, entry in pairs(gargul.softreserves) do
+			if type(entry) == "table" and type(entry.name) == "string" and entry.name ~= "" and type(entry.items) == "table" then
+				local plusVal = tonumber(entry.plusOnes)
+				for _, item in pairs(entry.items) do
+					if type(item) == "table" and tonumber(item.id) and tonumber(item.id) > 0 then
+						local mult = max(1, floor(tonumber(item.count) or 1))
+						for _ = 1, mult do
+							tinsert(entries, { player = entry.name, item = tostring(tonumber(item.id)), plusOnes = plusVal })
+						end
+					elseif type(item) == "number" and item > 0 then
+						tinsert(entries, { player = entry.name, item = tostring(item), plusOnes = plusVal })
+					end
+				end
+			end
+		end
+	else
+		local lines = {}
+		for line in text:gmatch("[^\r\n]+") do
+			local t = Trim(line)
+			if t and t ~= "" then tinsert(lines, t) end
+		end
+		local csvEntries, csvFmt = TryParseCSVOrTSV(lines)
+		if csvEntries then
+			fmt = csvFmt
+			entries = csvEntries
+		else
+			fmt = "lines"
+			for _, line in ipairs(lines) do
+				local p, rest = ParsePlainLine(line)
+				if p and rest then
+					for _, itemTok in ipairs(SplitMultiItems(rest)) do
+						local baseTok, multStr = itemTok:match("^(.-)%s*[xX](%d+)$")
+						local mult = tonumber(multStr) or 1
+						local cleanTok = (baseTok and Trim(baseTok) ~= "") and Trim(baseTok) or itemTok
+						for _ = 1, max(1, min(6, mult)) do
+							tinsert(entries, { player = p, item = cleanTok })
+						end
+					end
+				end
+			end
+		end
+	end
+
+	if #entries == 0 then
+		return false, "unrecognized_format"
+	end
+
+	if not (opts and opts.append) then
+		PlusOne.ClearSoftRes()
+	end
+
+	local playersSeen = {}
+	local reservesCount = 0
+	for _, rec in ipairs(entries) do
+		local ok = PlusOne.RecordSoftRes(rec.player, rec.item, { ignoreCap = true })
+		if ok then
+			reservesCount = reservesCount + 1
+			local np = PlusOne.NormalizeName(rec.player) or rec.player
+			playersSeen[np:lower()] = true
+			if rec.plusOnes and rec.plusOnes > 0 and PlusOne.GetPlusOne(np) == 0 then
+				PlusOne.SetPlusOne(np, rec.plusOnes)
+			end
+		end
+	end
+
+	if reservesCount == 0 then
+		return false, "no_valid_entries"
+	end
+
+	local playerCount = 0
+	for _ in pairs(playersSeen) do playerCount = playerCount + 1 end
+	if RefreshWindow then RefreshWindow() end
+	if RefreshSRWindow then RefreshSRWindow() end
+	return true, { players = playerCount, reserves = reservesCount, format = fmt }
+end
+
+-------------------------------------
+-- Reporting, Announcing & Soft-Reserve Manager Window
 -------------------------------------
 function PlusOne.PrintStandings()
 	local db = PlusOne.EnsureDB()
@@ -1708,38 +2529,349 @@ function PlusOne.PrintStandings()
 	return list
 end
 
-function PlusOne.PrintSoftReserves()
+local function FormatSREntryLabel(e)
+	if type(e) ~= "table" then return tostring(e) end
+	local base = e.link or e.displayName or e.itemName or (e.itemID and ("Item #" .. tostring(e.itemID))) or "Item"
+	local c = max(1, floor(tonumber(e.count) or 1))
+	return c > 1 and (base .. " x" .. tostring(c)) or base
+end
+
+local function BuildSoftResRows()
 	local db = PlusOne.EnsureDB()
 	local rows = {}
 	for player, entries in pairs(db.softRes) do
+		local list = NormalizePlayerSRList(entries)
 		local labels = {}
-		if type(entries) == "table" then
-			if entries.itemID ~= nil or entries.itemName ~= nil then
-				tinsert(labels, entries.link or entries.displayName or entries.itemName or tostring(entries.itemID))
-			else
-				for _, e in ipairs(entries) do
-					if type(e) == "table" then
-						tinsert(labels, e.link or e.displayName or e.itemName or tostring(e.itemID))
-					else
-						tinsert(labels, tostring(e))
-					end
-				end
-			end
+		local slots = 0
+		for _, e in ipairs(list) do
+			tinsert(labels, FormatSREntryLabel(e))
+			slots = slots + max(1, floor(tonumber(e.count) or 1))
 		end
 		if #labels > 0 then
-			tinsert(rows, { player = player, label = table.concat(labels, ", ") })
+			tinsert(rows, { player = player, count = slots, label = table.concat(labels, ", ") })
 		end
 	end
 	tsort(rows, function(a, b) return a.player:lower() < b.player:lower() end)
+	return rows
+end
+
+function PlusOne.PrintSoftReserves()
+	local rows = BuildSoftResRows()
 	if #rows == 0 then
 		SafePrint("Soft-Reserves: none recorded.")
 		return rows
 	end
-	SafePrint("Soft-Reserves (" .. tostring(#rows) .. " players):")
+	SafePrint("Soft-Reserves (" .. tostring(#rows) .. " players, " .. tostring(PlusOne.GetTotalSRCount()) .. " total):")
 	for _, r in ipairs(rows) do
 		SafePrint("  " .. r.player .. ": " .. r.label)
 	end
 	return rows
+end
+
+function PlusOne.AnnounceSoftReserves()
+	local rows = BuildSoftResRows()
+	if #rows == 0 then
+		SafePrint("Soft-Reserves: none recorded to announce.")
+		return false
+	end
+	SafeSendChat("[TouchinTips] Active Soft-Reserves (" .. tostring(PlusOne.GetTotalSRCount()) .. "):", "RAID")
+	for _, r in ipairs(rows) do
+		SafeSendChat("  " .. r.player .. ": " .. r.label, "RAID")
+	end
+	return true
+end
+
+RefreshSRWindow = function()
+	local f = srFrame
+	if not f then return end
+	local rows = BuildSoftResRows()
+	if f.ActiveCardTitle then
+		f.ActiveCardTitle:SetText("Active Soft-Reserves (" .. tostring(#rows) .. " players / " .. tostring(PlusOne.GetTotalSRCount()) .. " total)")
+	end
+	if f.EmptyLabel then
+		f.EmptyLabel:SetShown(#rows == 0)
+	end
+	if f.RowPool and f.ScrollChild then
+		local W = CommDKP.Widgets
+		local rowH = 22
+		local count = #rows
+		local lastRow
+		for i = 1, max(count, #f.RowPool) do
+			local row = f.RowPool[i]
+			local entry = rows[i]
+			if entry then
+				if not row then
+					row = _G.CreateFrame("Button", nil, f.ScrollChild)
+					row:SetHeight(rowH)
+					row:SetPoint("LEFT", f.ScrollChild, "LEFT", 0, 0)
+					row:SetPoint("RIGHT", f.ScrollChild, "RIGHT", 0, 0)
+					if i == 1 then
+						row:SetPoint("TOPLEFT", f.ScrollChild, "TOPLEFT", 0, 0)
+					else
+						row:SetPoint("TOPLEFT", f.RowPool[i - 1], "BOTTOMLEFT", 0, 0)
+					end
+					if W and W.StyleRow then W.StyleRow(row, i) end
+
+					row.NameText = W.CreateText(row, "caption", "", "LEFT")
+					row.NameText:SetPoint("LEFT", row, "LEFT", 6, 0)
+					row.NameText:SetWidth(116)
+					if row.NameText.SetWordWrap then row.NameText:SetWordWrap(false) end
+
+					row.ItemsText = W.CreateText(row, "caption", "", "LEFT", "textMuted")
+					row.ItemsText:SetPoint("LEFT", row, "LEFT", 124, 0)
+					row.ItemsText:SetPoint("RIGHT", row, "RIGHT", -54, 0)
+					if row.ItemsText.SetWordWrap then row.ItemsText:SetWordWrap(false) end
+
+					row.ClearBtn = W.CreateButton(row, "Clear", function(btn)
+						local p = btn:GetParent().playerName
+						if p then PlusOne.RemoveSoftRes(p) end
+					end, { width = 46 })
+					row.ClearBtn:SetHeight(18)
+					row.ClearBtn:SetPoint("RIGHT", row, "RIGHT", -4, 0)
+					f.RowPool[i] = row
+				end
+				row.playerName = entry.player
+				row.NameText:SetText(W.SafeText(entry.player))
+				row.ItemsText:SetText(W.SafeText(entry.label))
+				row:Show()
+				lastRow = row
+			elseif row then
+				row.playerName = nil
+				row:Hide()
+			end
+		end
+		f.ScrollChild:SetHeight(max(1, count * rowH))
+		if lastRow and W and W.FitScrollChild then
+			W.FitScrollChild(f.ScrollChild, lastRow, 2)
+		end
+		if f.ScrollFrame and f.ScrollFrame.UpdateRail then
+			f.ScrollFrame:UpdateRail()
+		end
+	end
+end
+
+local function CreateSRWindow()
+	if srFrame then return srFrame end
+	if type(_G.CreateFrame) ~= "function" or not CommDKP.CreateForeverWindow or not CommDKP.Widgets then
+		return nil
+	end
+	local W = CommDKP.Widgets
+	local SR_W, SR_H, SR_CARD_W = 460, 500, 436
+	local db = PlusOne.EnsureDB()
+
+	local f, content = CommDKP:CreateForeverWindow(
+		"TouchinTipsSRWindow",
+		SR_W,
+		SR_H,
+		"TouchinTips Soft-Reserves (2x SR)",
+		{ group = "plusone" }
+	)
+	srFrame = f
+	PlusOne.SRWindow = f
+
+	if CommDKP.PlaceSaved then
+		CommDKP:PlaceSaved(f, db.srWindowPos, { "CENTER", _G.UIParent, "CENTER", 420, 20 })
+	else
+		f:SetPoint("CENTER", _G.UIParent, "CENTER", 420, 20)
+	end
+	f:HookScript("OnDragStop", function(self)
+		self:StopMovingOrSizing()
+		local point, _, relativePoint, xOff, yOff = self:GetPoint(1)
+		local d = PlusOne.EnsureDB()
+		d.srWindowPos = { point = point, relativePoint = relativePoint, x = xOff, y = yOff }
+	end)
+	HookChatInsertLinkOnce()
+
+	-- Card 1: Quick Add
+	local addCard = W.CreateCard(content, "Quick Add (Max 2x SR per Player)", SR_CARD_W, 88)
+	addCard:SetPoint("TOPLEFT", content, "TOPLEFT", 0, 0)
+	local ab = addCard.Body
+
+	local playerEdit = _G.CreateFrame("EditBox", nil, ab, "BackdropTemplate")
+	playerEdit:SetPoint("TOPLEFT", ab, "TOPLEFT", 8, -8)
+	playerEdit:SetSize(164, W.H)
+	playerEdit:SetAutoFocus(false)
+	playerEdit:SetMultiLine(false)
+	playerEdit:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+	W.StyleEditBox(playerEdit, { placeholder = "Player Name" })
+	f.PlayerEdit = playerEdit
+
+	local targetBtn = W.CreateButton(ab, "Target", function()
+		if type(_G.UnitName) == "function" then
+			local t = _G.UnitName("target")
+			if type(t) == "string" and t ~= "" and not IsSecret(t) then
+				local norm = PlusOne.NormalizeName(t) or t
+				playerEdit:SetText(norm)
+			end
+		end
+	end, { width = 62 })
+	targetBtn:SetPoint("LEFT", playerEdit, "RIGHT", 6, 0)
+
+	local addStatus = W.CreateText(ab, "caption", "Shift-click item below", "LEFT", "textMuted")
+	addStatus:SetPoint("LEFT", targetBtn, "RIGHT", 8, 0)
+	addStatus:SetPoint("RIGHT", ab, "RIGHT", -8, 0)
+	if addStatus.SetWordWrap then addStatus.SetWordWrap(false) end
+
+	local srItemEdit = _G.CreateFrame("EditBox", nil, ab, "BackdropTemplate")
+	srItemEdit:SetPoint("TOPLEFT", ab, "TOPLEFT", 8, -36)
+	srItemEdit:SetSize(316, W.H)
+	srItemEdit:SetAutoFocus(false)
+	srItemEdit:SetMultiLine(false)
+	srItemEdit:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+	srItemEdit:SetScript("OnReceiveDrag", function(self)
+		if type(_G.GetCursorInfo) == "function" then
+			local kind, _, link = _G.GetCursorInfo()
+			if kind == "item" and link then
+				self:SetText(link)
+				if _G.ClearCursor then _G.ClearCursor() end
+			end
+		end
+	end)
+	W.StyleEditBox(srItemEdit, { placeholder = "Shift-click item, link, or item ID..." })
+	f.ItemEdit = srItemEdit
+
+	local addBtn = W.CreateButton(ab, "Add SR", function()
+		local p = Trim(playerEdit:GetText())
+		local item = Trim(srItemEdit:GetText())
+		if not p or p == "" or not item or item == "" then
+			addStatus:SetText("Enter player + item.")
+			return
+		end
+		local ok, res = PlusOne.RecordSoftRes(p, item)
+		if ok then
+			addStatus:SetText("Added (" .. tostring(res.count or 1) .. "x).")
+			srItemEdit:SetText("")
+		elseif res == "sr_cap_reached" then
+			addStatus:SetText("Cap reached (max 2 SR).")
+		else
+			addStatus:SetText("Error: " .. tostring(res))
+		end
+	end, { tone = "primary", width = 92 })
+	addBtn:SetPoint("LEFT", srItemEdit, "RIGHT", 6, 0)
+
+	-- Card 2: Bulk Import
+	local impCard = W.CreateCard(content, "Bulk Import (softres.it Gargul / CSV / Discord lines)", SR_CARD_W, 142)
+	impCard:SetPoint("TOPLEFT", addCard, "BOTTOMLEFT", 0, -8)
+	local imb = impCard.Body
+
+	local impBox = _G.CreateFrame("Frame", nil, imb)
+	impBox:SetPoint("TOPLEFT", imb, "TOPLEFT", 8, -6)
+	impBox:SetPoint("TOPRIGHT", imb, "TOPRIGHT", -8, -6)
+	impBox:SetHeight(70)
+	local impFill = impBox:CreateTexture(nil, "BACKGROUND")
+	impFill:SetAllPoints()
+	local pal = core.Palette or (core.Palettes and core.Palettes.Forever)
+	local bg0 = (pal and pal.bg0) or { 0.08, 0.07, 0.06, 0.95 }
+	local lineCol = (pal and pal.line) or { 0.35, 0.30, 0.22, 1 }
+	impFill:SetColorTexture(bg0[1], bg0[2], bg0[3], bg0[4] or 1)
+	if CommDKP.CreatePixelBorder then CommDKP:CreatePixelBorder(impBox, lineCol) end
+
+	local impSF = W.CreateScrollRegion(impBox, { step = 28 })
+	impSF:SetPoint("TOPLEFT", impBox, "TOPLEFT", 4, -4)
+	impSF:SetPoint("BOTTOMRIGHT", impBox, "BOTTOMRIGHT", -14, 4)
+
+	local impEdit = _G.CreateFrame("EditBox", nil, impSF.ScrollChild)
+	impEdit:SetMultiLine(true)
+	impEdit:SetAutoFocus(false)
+	impEdit:SetMaxBytes(65535)
+	impEdit:SetWidth(SR_CARD_W - 40)
+	impEdit:SetPoint("TOPLEFT", impSF.ScrollChild, "TOPLEFT", 0, 0)
+	if W.FONT and W.FONT.caption then impEdit:SetFontObject(W.FONT.caption) end
+	if impEdit.SetTextColor then impEdit:SetTextColor(0.95, 0.90, 0.81, 1) end
+	impEdit:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+	impEdit:SetScript("OnTextChanged", function(self)
+		impSF.ScrollChild:SetHeight(max(60, (self:GetHeight() or 60) + 8))
+		if impSF.UpdateRail then impSF:UpdateRail() end
+	end)
+	impSF.ScrollChild:SetHeight(60)
+	f.ImportEdit = impEdit
+
+	local impStatus = W.CreateText(imb, "caption", "Paste above", "RIGHT", "textMuted")
+	local function RunBulkImport(append)
+		local ok, info = PlusOne.ImportSoftResText(impEdit:GetText(), { append = append })
+		if ok then
+			impStatus:SetText(string.format("%d players / %d SR (%s)", info.players, info.reserves, info.format))
+		else
+			impStatus:SetText("Import failed: " .. tostring(info))
+		end
+	end
+
+	local impBtn = W.CreateButton(imb, "Import (Replace)", function() RunBulkImport(false) end, { tone = "primary", width = 122 })
+	impBtn:SetPoint("TOPLEFT", impBox, "BOTTOMLEFT", 0, -6)
+
+	local appBtn = W.CreateButton(imb, "Append", function() RunBulkImport(true) end, { width = 76 })
+	appBtn:SetPoint("LEFT", impBtn, "RIGHT", 6, 0)
+
+	local clrBoxBtn = W.CreateButton(imb, "Clear Box", function()
+		impEdit:SetText("")
+		impStatus:SetText("Cleared")
+	end, { width = 76 })
+	clrBoxBtn:SetPoint("LEFT", appBtn, "RIGHT", 6, 0)
+
+	impStatus:SetPoint("LEFT", clrBoxBtn, "RIGHT", 6, 0)
+	impStatus:SetPoint("RIGHT", imb, "RIGHT", -8, 0)
+	if impStatus.SetWordWrap then impStatus.SetWordWrap(false) end
+
+	-- Card 3: Active Soft-Reserves List
+	local activeCard = W.CreateCard(content, "Active Soft-Reserves", SR_CARD_W, 200, { footer = 36 })
+	activeCard:SetPoint("TOPLEFT", impCard, "BOTTOMLEFT", 0, -8)
+	f.ActiveCardTitle = activeCard.Title
+	local acb, acf = activeCard.Body, activeCard.Footer
+
+	local srSF = W.CreateScrollRegion(acb, { step = 22 })
+	srSF:SetPoint("TOPLEFT", acb, "TOPLEFT", 4, -4)
+	srSF:SetPoint("BOTTOMRIGHT", acb, "BOTTOMRIGHT", -14, 4)
+	f.ScrollFrame = srSF
+	f.ScrollChild = srSF.ScrollChild
+	f.RowPool = {}
+
+	local emptyLbl = W.CreateText(acb, "caption", "No Soft-Reserves recorded. Add or bulk import above.", "CENTER", "textDisabled")
+	emptyLbl:SetPoint("CENTER", acb, "CENTER", 0, 0)
+	f.EmptyLabel = emptyLbl
+
+	local printSRBtn = W.CreateButton(acf, "Print SRs", function()
+		PlusOne.PrintSoftReserves()
+	end, { width = 92 })
+	printSRBtn:SetPoint("TOPLEFT", acf, "TOPLEFT", 8, -6)
+
+	local annSRBtn = W.CreateButton(acf, "Announce (/raid)", function()
+		PlusOne.AnnounceSoftReserves()
+	end, { width = 128 })
+	annSRBtn:SetPoint("LEFT", printSRBtn, "RIGHT", 6, 0)
+
+	local clearAllSRBtn = W.CreateButton(acf, "Clear All SRs", function()
+		PlusOne.ClearSoftRes()
+		SafePrint("All Soft-Reserves cleared.")
+	end, { width = 112 })
+	clearAllSRBtn:SetPoint("RIGHT", acf, "RIGHT", -8, -6)
+
+	f:HookScript("OnShow", function()
+		RefreshSRWindow()
+	end)
+
+	RefreshSRWindow()
+	return f
+end
+
+function PlusOne.ShowSRWindow()
+	local f = CreateSRWindow()
+	if not f then return nil end
+	f:Show()
+	if CommDKP.FocusWindow then CommDKP:FocusWindow(f) end
+	RefreshSRWindow()
+	return f
+end
+
+function PlusOne.HideSRWindow()
+	if srFrame and srFrame.Hide then srFrame:Hide() end
+end
+
+function PlusOne.ToggleSRWindow()
+	if srFrame and srFrame:IsShown() then
+		srFrame:Hide()
+	else
+		PlusOne.ShowSRWindow()
+	end
 end
 
 local function ParseSRAddArgs(rest)
@@ -1793,11 +2925,14 @@ function PlusOne.HandleSlashCommand(msg)
 
 	local lower = raw:lower()
 	if lower == "help" or lower == "?" then
-		SafePrint("TouchinTips Roll commands (MS > OS +1):")
-		SafePrint("  /ttroll - toggle MS > OS (+1) window")
+		SafePrint("TouchinTips Roll commands (2x SR + MS > OS +1):")
+		SafePrint("  /ttroll - toggle SR & MS > OS (+1) window")
 		SafePrint("  /ttroll <itemLink> - set item & start 20s roll")
 		SafePrint("  /ttroll stop - stop active roll")
 		SafePrint("  /ttroll +1 <Player> | /ttroll -1 <Player>")
+		SafePrint("  /ttroll sr - toggle Soft-Reserves manager (quick add + bulk import)")
+		SafePrint("  /ttroll sr add <Player> <Item> | /ttroll sr remove <Player>")
+		SafePrint("  /ttroll sr list | /ttroll sr clear")
 		SafePrint("  /ttroll list - show current +1 counts")
 		SafePrint("  /ttroll reset confirm - reset all +1 counts")
 		return true
@@ -1832,6 +2967,9 @@ function PlusOne.HandleSlashCommand(msg)
 		local newVal, key = PlusOne.AdjustPlusOne(target, -1)
 		SafePrint(tostring(key) .. " is now +" .. tostring(newVal) .. ".")
 		return true
+	elseif lower == "sr" then
+		PlusOne.ToggleSRWindow()
+		return true
 	elseif lower == "sr clear" then
 		PlusOne.ClearSoftRes()
 		SafePrint("All Soft-Reserves cleared.")
@@ -1839,6 +2977,18 @@ function PlusOne.HandleSlashCommand(msg)
 	elseif lower == "sr list" then
 		PlusOne.PrintSoftReserves()
 		return true
+	elseif lower:sub(1, 10) == "sr remove " then
+		local target = Trim(raw:sub(11))
+		if not target or target == "" then
+			SafePrint("Usage: /ttroll sr remove <Player>")
+			return false
+		end
+		if PlusOne.RemoveSoftRes(target) then
+			SafePrint("Removed Soft-Reserves for " .. tostring(PlusOne.NormalizeName(target) or target) .. ".")
+			return true
+		end
+		SafePrint("No Soft-Reserves found for " .. tostring(target) .. ".")
+		return false
 	elseif lower:sub(1, 7) == "sr add " then
 		local player, item = ParseSRAddArgs(raw:sub(8))
 		if not player or not item then
@@ -1848,7 +2998,9 @@ function PlusOne.HandleSlashCommand(msg)
 		local ok, recOrErr = PlusOne.RecordSoftRes(player, item)
 		if ok then
 			local normP = PlusOne.NormalizeName(player) or player
-			SafePrint("Soft-Reserve added: " .. normP .. " -> " .. tostring(recOrErr.link or recOrErr.displayName or item))
+			local cnt = (type(recOrErr) == "table" and tonumber(recOrErr.count)) or 1
+			local mult = cnt > 1 and (" (x" .. tostring(cnt) .. ")") or ""
+			SafePrint("Soft-Reserve added: " .. normP .. " -> " .. tostring(recOrErr.link or recOrErr.displayName or item) .. mult)
 		else
 			SafePrint("Could not add Soft-Reserve (" .. tostring(recOrErr) .. ").")
 		end
@@ -1895,16 +3047,55 @@ end
 PlusOne.HookCommands()
 
 -------------------------------------
--- Event Wiring (Guarded for Headless Safety)
+-- !sr Whisper Responder & Event Wiring (Guarded for Headless Safety)
 -------------------------------------
+local function FormatPlayerSoftResList(player)
+	local db = PlusOne.EnsureDB()
+	local norm = PlusOne.NormalizeName(player)
+	if not norm then return nil, nil end
+	local key = FindPlayerKey(db.softRes, norm)
+	if not key then return nil, nil end
+	local list = NormalizePlayerSRList(db.softRes[key])
+	if #list == 0 then return nil, nil end
+	local labels = {}
+	for _, e in ipairs(list) do
+		tinsert(labels, FormatSREntryLabel(e))
+	end
+	return key, labels
+end
+
+function PlusOne.HandleWhisper(msg, sender)
+	if IsSecret(msg) or IsSecret(sender) then return false end
+	if CommDKP.IsMessagingRestricted and CommDKP:IsMessagingRestricted() then return false end
+	if not IsMasterLooterOrLeader() then return false end
+	local db = PlusOne.EnsureDB()
+	if next(db.softRes) == nil then return false end
+	local cmd = Trim(tostring(msg or ""))
+	if not cmd or cmd == "" then return false end
+	local lc = cmd:lower()
+	if lc == "!sr" or lc == "!softres" or lc == "!softreserve" then
+		local _, labels = FormatPlayerSoftResList(sender)
+		local reply = labels and ("[TouchinTips] Your Soft-Reserves: " .. table.concat(labels, ", "))
+			or "[TouchinTips] You have no active Soft-Reserves recorded."
+		if type(_G.SendChatMessage) == "function" then
+			pcall(_G.SendChatMessage, reply, "WHISPER", nil, sender)
+		elseif type(_G.C_ChatInfo) == "table" and type(_G.C_ChatInfo.SendChatMessage) == "function" then
+			pcall(_G.C_ChatInfo.SendChatMessage, reply, "WHISPER", nil, sender)
+		end
+		return true
+	end
+	return false
+end
+
 local eventFrame
 local function EnsureEventFrame()
 	if eventFrame or type(_G.CreateFrame) ~= "function" then return end
 	eventFrame = _G.CreateFrame("Frame", "TouchinTipsPlusOneEventFrame")
 	eventFrame:RegisterEvent("ADDON_LOADED")
 	eventFrame:RegisterEvent("CHAT_MSG_SYSTEM")
+	eventFrame:RegisterEvent("CHAT_MSG_WHISPER")
 	eventFrame:RegisterEvent("LOOT_OPENED")
-	eventFrame:SetScript("OnEvent", function(_, event, arg1)
+	eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2)
 		if event == "ADDON_LOADED" then
 			if arg1 == addonName then
 				PlusOne.EnsureDB()
@@ -1914,6 +3105,8 @@ local function EnsureEventFrame()
 			if state.active then
 				PlusOne.ProcessSystemRoll(arg1)
 			end
+		elseif event == "CHAT_MSG_WHISPER" then
+			PlusOne.HandleWhisper(arg1, arg2)
 		elseif event == "LOOT_OPENED" then
 			PlusOne.CaptureOpenLoot()
 		end
