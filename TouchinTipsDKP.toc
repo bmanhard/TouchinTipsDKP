@@ -5,6 +5,7 @@
 ## Notes: Open-Bid Raid Chat DKP & MS>OS (+1) Loot Manager for Touchin Tips (WoW: Forever)
 ## Version: 1.0.0
 ## IconTexture: Interface\AddOns\TouchinTipsDKP\Media\Textures\cdkp-medallion
+## X-Curse-Project-ID: 1873790
 ## OptionalDeps: CommunityDKPForever
 ## DefaultState: enabled
 ## SavedVariables: CommDKP_DB, CommDKP_Loot, CommDKP_DKPTable, CommDKP_DKPHistory, CommDKP_MinBids, CommDKP_MaxBids, CommDKP_Whitelist, CommDKP_Standby, CommDKP_Archive, CommDKP_Profiles, TouchinTipsDKP_PlusOne
