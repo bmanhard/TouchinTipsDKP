@@ -11,7 +11,8 @@ function CommDKP:AutoAward(phase, amount, reason) -- phase identifies who to awa
 	local curOfficer = CommDKP:GetPlayerName()
 	if not curOfficer then return end  -- AD-10.4
 
-	if CommDKP:CheckRaidLeader() then -- only allows raid leader to disseminate DKP
+	local canAward = (CommDKP.IsDesignatedDKPLogger and CommDKP:IsDesignatedDKPLogger()) or CommDKP:CheckRaidLeader()
+	if canAward then -- designated DKP logger (RL officer -> ML officer -> Assist officer -> online officer)
 		CommDKP:GateCommit{
 			action = "dkp.adjust",
 			automated = true,
@@ -21,6 +22,21 @@ function CommDKP:AutoAward(phase, amount, reason) -- phase identifies who to awa
 				if pct < 1 then pct = 1 elseif pct > 100 then pct = 100 end
 				local rounding = (core.DB and core.DB.modes and core.DB.modes.rounding) or 0
 				local standbyAmount = (pct == 100) and amount or CommDKP_round(amount * pct / 100, rounding)
+
+				-- Duplicate-kill protection: ignore duplicate AutoAward fires with the same boss reason within 60 seconds.
+				local histTbl = CommDKP:GetTable(CommDKP_DKPHistory, true)
+				if type(histTbl) == "table" and type(reason) == "string" and reason ~= "" then
+					local standbyReason = reason .. " (Standby)"
+					for hi = 1, math.min(5, #histTbl) do
+						local e = histTbl[hi]
+						if type(e) == "table" and not e.deletedby and not e.deletes then
+							local dt = tonumber(e.date) or 0
+							if math.abs(curTime - dt) <= 60 and (e.reason == reason or (phase == 2 and e.reason == standbyReason)) then
+								return
+							end
+						end
+					end
+				end
 
 				if phase == 1 or phase == 3 then
 					for i=1, 40 do

@@ -23,30 +23,211 @@ end
 local SECRET_CHAT_EVENTS = { CHAT_MSG_WHISPER = true, CHAT_MSG_RAID = true, CHAT_MSG_RAID_LEADER = true, CHAT_MSG_GUILD = true }
 local lastSecretNotice = 0
 
-local AUTO_SYNC_RAID_ZONES = {
-	["Hyjal Summit"] = true,
-	["Onyxia's Lair"] = true,
-	["The Barrow Deeps"] = true,
+local CANONICAL_RAID_ZONES = {
+	["Hyjal Summit"] = "Hyjal Summit",
+	["Mount Hyjal"] = "Hyjal Summit",
+	["Onyxia's Lair"] = "Onyxia's Lair",
+	["The Barrow Deeps"] = "The Barrow Deeps",
+	["Barrow Deeps"] = "The Barrow Deeps",
 }
 
-local function SyncCurrentRaidZoneFromInstance()
-	if not (core.DB and core.DB.bossargs) then return end
-	local z = GetRealZoneText and GetRealZoneText() or nil
-	if IsSecret(z) or not AUTO_SYNC_RAID_ZONES[z] then
-		local inst = GetInstanceInfo and (GetInstanceInfo()) or nil
-		if not IsSecret(inst) and AUTO_SYNC_RAID_ZONES[inst] then
-			z = inst
-		else
-			z = nil
-		end
+local RAID_SESSION_TTL = 21600 -- 6 hours
+local recentBossKillAt = {}
+local resumedNoticePrinted = false
+
+local function GetNowSeconds()
+	if type(GetTime) == "function" then
+		local t = GetTime()
+		if type(t) == "number" then return t end
 	end
-	if z then
-		core.DB.bossargs.CurrentRaidZone = z
-		core.CurrentRaidZone = z
+	return type(time) == "function" and time() or 0
+end
+
+function CommDKP:ShouldProcessBossKill(encounterID, bossName, now)
+	local nid = tonumber(encounterID)
+	local key = nid and tostring(nid) or (type(bossName) == "string" and bossName ~= "" and bossName:lower() or nil)
+	if not key then return true end
+	local t = tonumber(now) or GetNowSeconds()
+	local prev = recentBossKillAt[key]
+	if prev and (t - prev) >= 0 and (t - prev) < 30 then
+		return false
+	end
+	recentBossKillAt[key] = t
+	return true
+end
+
+local function SyncCurrentRaidZoneFromInstance()
+	if not (core.DB and core.DB.bossargs) then return nil end
+	local inst = GetInstanceInfo and (GetInstanceInfo()) or nil
+	local z = GetRealZoneText and GetRealZoneText() or nil
+	local canonical = (not IsSecret(inst) and CANONICAL_RAID_ZONES[inst])
+		or (not IsSecret(z) and CANONICAL_RAID_ZONES[z])
+		or nil
+	if canonical then
+		core.DB.bossargs.CurrentRaidZone = canonical
+		core.CurrentRaidZone = canonical
 		local dd = CommDKP.ConfigTab2 and CommDKP.ConfigTab2.BossKilledDropdown
 		if dd and dd:IsShown() and CommDKP.DD then
-			CommDKP.DD:UIDropDownMenu_SetText(dd, z..": "..(core.LastKilledBoss or ""))
+			CommDKP.DD:UIDropDownMenu_SetText(dd, canonical..": "..(core.LastKilledBoss or ""))
 		end
+	end
+	return canonical
+end
+
+local function EnsureRaidCombatLogging()
+	if not (core.DB and core.DB.defaults and core.DB.defaults.AutoLog) then return end
+	if type(IsInRaid) == "function" and not IsInRaid() then return end
+	local _, instType = (IsInInstance and IsInInstance()) or nil
+	local zoneText = GetRealZoneText and GetRealZoneText() or nil
+	local instName = GetInstanceInfo and (GetInstanceInfo()) or nil
+	local knownZone = (not IsSecret(zoneText) and (CANONICAL_RAID_ZONES[zoneText] ~= nil
+		or CommDKP:Table_Search(core.ZoneList, zoneText)
+		or (type(core.DB.CustomEncounters) == "table" and core.DB.CustomEncounters[zoneText] ~= nil)))
+		or (not IsSecret(instName) and CANONICAL_RAID_ZONES[instName] ~= nil)
+	if instType == "raid" or knownZone then
+		if type(LoggingCombat) == "function" and not LoggingCombat() then
+			LoggingCombat(1)
+			CommDKP:Print(L["NOWLOGGINGCOMBAT"])
+		end
+	end
+end
+
+local function RestoreRaidSessionState(syncUI)
+	if not core.DB then return end
+	local inRaid = type(IsInRaid) == "function" and IsInRaid() or false
+	local s = core.DB.RaidSession
+	if not inRaid then
+		if type(s) == "table" and s.active then
+			s.active = false
+			s.updatedAt = time()
+		end
+		core.RaidInProgress = false
+		core.RaidInPause = false
+		return
+	end
+	if type(s) == "table" and s.active == true and not core.RaidInProgress then
+		local age = time() - (tonumber(s.updatedAt) or 0)
+		if age >= 0 and age < RAID_SESSION_TTL then
+			core.RaidInProgress = true
+			core.RaidInPause = false
+			if syncUI and CommDKP.ConfigTab2 and CommDKP.StartRaidTimer then
+				core.RaidInProgress = false
+				pcall(CommDKP.StartRaidTimer, CommDKP, false)
+				core.RaidInProgress = true
+			end
+			if syncUI and not resumedNoticePrinted then
+				resumedNoticePrinted = true
+				CommDKP:Print("Resumed active Main 20-Man DKP session (+10 DKP per boss kill armed).")
+			end
+		else
+			s.active = false
+		end
+	end
+end
+
+StaticPopupDialogs["TTDKP_HYJAL_MODE"] = {
+	text = "Hyjal Summit Raid Detected\n\nArm automatic +10 Boss Kill DKP (100% Bench/Standby included) for Main 20-Man, or keep DKP off for JV / Non-DKP (/ttroll)?",
+	button1 = "Main 20 (Auto +10 DKP)",
+	button2 = "JV / Non-DKP (/ttroll)",
+	OnAccept = function()
+		if not core.DB then return end
+		core.DB.RaidSession = { active = true, mode = "dkp", updatedAt = time() }
+		core.RaidInProgress = true
+		core.RaidInPause = false
+		if CommDKP.GuildCommitAllowed and CommDKP:GuildCommitAllowed() and CommDKP.Sync and CommDKP.Sync.SendData then
+			CommDKP.Sync:SendData("CommDKPRaidTime", "start,false 0 0 false false true")
+		end
+		if CommDKP.ConfigTab2 and CommDKP.StartRaidTimer then
+			core.RaidInProgress = false
+			pcall(CommDKP.StartRaidTimer, CommDKP, false)
+		end
+		core.RaidInProgress = true
+		CommDKP:Print("Main 20-Man DKP armed: +10 DKP per Hyjal boss kill (100% Bench/Standby included).")
+	end,
+	OnCancel = function()
+		if core.DB then
+			core.DB.RaidSession = { active = false, mode = "nondkp", updatedAt = time() }
+		end
+		core.RaidInProgress = false
+		CommDKP:Print("Hyjal non-DKP mode selected: automatic boss-kill DKP is OFF for this run. Use /ttroll for loot.")
+	end,
+	timeout = 0,
+	whileDead = true,
+	hideOnEscape = true,
+	preferredIndex = 3,
+}
+
+local function CheckHyjalSessionPrompt()
+	if not (core.Initialized and IsInRaid and IsInRaid()) then return end
+	if core.InEncounter or core.RaidInProgress then return end
+	if type(CommDKP.CheckOfficer) == "function" then CommDKP:CheckOfficer() end
+	if core.IsOfficer ~= true then return end
+	local canonical = SyncCurrentRaidZoneFromInstance()
+	if canonical ~= "Hyjal Summit" then return end
+	local s = core.DB and core.DB.RaidSession
+	if type(s) == "table" and (s.mode == "nondkp" or s.mode == "ended") then
+		local age = time() - (tonumber(s.updatedAt) or 0)
+		if age >= 0 and age < RAID_SESSION_TTL then return end
+	end
+	if StaticPopup_Visible and StaticPopup_Visible("TTDKP_HYJAL_MODE") then return end
+	if StaticPopup_Show then StaticPopup_Show("TTDKP_HYJAL_MODE") end
+end
+
+local function ProcessBossKillEvent(encounterID, boss_name)
+	if IsSecret(encounterID) or IsSecret(boss_name) then return end	-- AD-11.5: never index/store/print Secret Values
+	if not CommDKP:ShouldProcessBossKill(encounterID, boss_name) then return end
+	if core.DB and type(core.DB.RaidSession) == "table" and core.DB.RaidSession.active then
+		core.DB.RaidSession.updatedAt = time()
+	end
+	local inRaid, inGroup = IsInRaid(), IsInGroup()
+	local _, instType = IsInInstance()
+	local dungeon = (instType == "party")
+	if inGroup and type(boss_name) == "string" and boss_name ~= "" then
+		RecordKilledNPC(boss_name)			-- AC-1: LastKilledNPC holds the boss name (AD-51 D-51.11: was IsInRaid)
+	end
+	CommDKP:CheckOfficer()
+	-- AD-51 D-51.10: discovery is local menu data for every client in a raid/party instance (outdoors: raid only)
+	local discover = instType == "raid" or dungeon or ((instType == nil or instType == "none") and inRaid)
+	local zone, bossName, source, isNew
+	if discover or (core.IsOfficer and inRaid) then
+		-- AD-11.5: static IDs, known world bosses by name, and discovered Forever encounters
+		zone, bossName, source, isNew = CommDKP:ResolveOrRegisterEncounter(encounterID, boss_name)
+	end
+	if inGroup and (not boss_name or boss_name == "") and type(bossName) == "string" and bossName ~= "" then
+		RecordKilledNPC(bossName)
+	end
+	if dungeon then
+		-- 5-man: context only, never Standby / AutoAward (even with a raid group inside the party instance)
+		if zone and core.IsOfficer then
+			if isNew then
+				CommDKP:Print("Discovered new WoW Forever dungeon encounter: "..zone.." - "..bossName.." (ID: "..tostring(encounterID)..")")
+			end
+			CommDKP:ApplyBossContext(zone, bossName)
+		end
+	elseif core.IsOfficer and inRaid then
+		if zone then
+			if isNew then
+				CommDKP:Print("Discovered new WoW Forever raid encounter: "..zone.." - "..bossName.." (ID: "..tostring(encounterID)..")")
+			end
+			CommDKP:ApplyBossContext(zone, bossName)		-- works with or without ConfigTab2
+
+			if core.DB.modes.StandbyOptIn and core.RaidInProgress then
+				CommDKP_Standby_Announce(bossName or boss_name)
+			end
+
+			if core.DB.modes.AutoAward and core.RaidInProgress then
+				local awardReason = core.DB.bossargs.CurrentRaidZone..": "..core.DB.bossargs.LastKilledBoss
+				if not core.DB.modes.StandbyOptIn and core.DB.DKPBonus.IncStandby then
+					CommDKP:AutoAward(3, core.DB.DKPBonus.BossKillBonus, awardReason)
+				else
+					CommDKP:AutoAward(1, core.DB.DKPBonus.BossKillBonus, awardReason)
+				end
+			end
+		else
+			CommDKP:Print("Event ID: "..tostring(encounterID).." - > "..tostring(boss_name).." Killed. Please report this Event ID at https://github.com/bmanhard/TouchinTipsDKP/issues to update raid event handlers.")
+		end
+	elseif inRaid and type(bossName or boss_name) == "string" and (bossName or boss_name) ~= "" then
+		core.DB.bossargs.LastKilledBoss = bossName or boss_name
 	end
 end
 
@@ -749,94 +930,41 @@ function CommDKP_OnEvent(self, event, arg1, ...)
 	if event == "TRAIT_CONFIG_UPDATED" then		-- AD-19.2 (012g): debounced live spec/role refresh (BR-12.14.6)
 		if core.Initialized then CommDKP:QueueTalentRefresh() end
 	elseif event == "BOSS_KILL" then
-		if IsSecret(arg1) or IsSecret((...)) then return end	-- AD-11.5: never index/store/print Secret Values
-		local boss_name = ...
-		local inRaid, inGroup = IsInRaid(), IsInGroup()
-		local _, instType = IsInInstance()
-		local dungeon = (instType == "party")
-		if inGroup then
-			RecordKilledNPC(boss_name)			-- AC-1: LastKilledNPC holds the boss name (AD-51 D-51.11: was IsInRaid)
-		end
-		CommDKP:CheckOfficer()
-		-- AD-51 D-51.10: discovery is local menu data for every client in a raid/party instance (outdoors: raid only)
-		local discover = instType == "raid" or dungeon or ((instType == nil or instType == "none") and inRaid)
-		local zone, bossName, source, isNew
-		-- `or (core.IsOfficer and inRaid)` keeps the old call condition exactly (static ID/name/range hits in any instance type)
-		if discover or (core.IsOfficer and inRaid) then
-			-- AD-11.5: static IDs, known world bosses by name, and discovered Forever encounters
-			zone, bossName, source, isNew = CommDKP:ResolveOrRegisterEncounter(arg1, boss_name)
-		end
-		if dungeon then
-			-- 5-man: context only, never Standby / AutoAward (even with a raid group inside the party instance)
-			if zone and core.IsOfficer then
-				if isNew then
-					CommDKP:Print("Discovered new WoW Forever dungeon encounter: "..zone.." - "..bossName.." (ID: "..tostring(arg1)..")")
-				end
-				CommDKP:ApplyBossContext(zone, bossName)
-			end
-		elseif core.IsOfficer and inRaid then
-			if zone then
-				if isNew then
-					CommDKP:Print("Discovered new WoW Forever raid encounter: "..zone.." - "..bossName.." (ID: "..tostring(arg1)..")")
-				end
-				CommDKP:ApplyBossContext(zone, bossName)		-- works with or without ConfigTab2
-
-				if core.DB.modes.StandbyOptIn and core.RaidInProgress then
-					CommDKP_Standby_Announce(boss_name)
-				end
-
-				if core.DB.modes.AutoAward and core.RaidInProgress then
-					if not core.DB.modes.StandbyOptIn and core.DB.DKPBonus.IncStandby then
-						CommDKP:AutoAward(3, core.DB.DKPBonus.BossKillBonus, core.DB.bossargs.CurrentRaidZone..": "..core.DB.bossargs.LastKilledBoss)
-					else
-						CommDKP:AutoAward(1, core.DB.DKPBonus.BossKillBonus, core.DB.bossargs.CurrentRaidZone..": "..core.DB.bossargs.LastKilledBoss)
-					end
-				end
-			else
-				CommDKP:Print("Event ID: "..tostring(arg1).." - > "..tostring(boss_name).." Killed. Please report this Event ID at https://github.com/bmanhard/TouchinTipsDKP/issues to update raid event handlers.")
-			end
-		elseif inRaid then
-			core.DB.bossargs.LastKilledBoss = boss_name
-		end
+		ProcessBossKillEvent(arg1, (...))
 	elseif event == "ENCOUNTER_START" then
 		core.InEncounter = true
-		if core.DB.defaults.AutoLog and IsInRaid() then
-			if not LoggingCombat() then
-				LoggingCombat(1)
-				CommDKP:Print(L["NOWLOGGINGCOMBAT"])
-			end
-		end
+		EnsureRaidCombatLogging()
 	elseif event == "ENCOUNTER_END" then
 		-- args: encounterID, encounterName, difficultyID, groupSize, success
 		core.InEncounter = false
-		local _, encounterName, _, _, success = arg1, ...
-		if success == 1 and IsInGroup() then
-			RecordKilledNPC(encounterName)
+		local encounterName, _, _, success = ...
+		if not IsSecret(arg1) and not IsSecret(encounterName) and not IsSecret(success) and tonumber(success) == 1 then
+			ProcessBossKillEvent(arg1, encounterName)
 		end
 	elseif event == "PLAYER_ENTERING_WORLD" or event == "ZONE_CHANGED_NEW_AREA" then   		-- logs 15 recent zones entered while in a raid party
 		-- A zone change can skip ENCOUNTER_END (disconnect, release); resync the encounter flag.
 		core.InEncounter = (type(IsEncounterInProgress) == "function" and IsEncounterInProgress()) and true or false
 		SyncCurrentRaidZoneFromInstance()
+		RestoreRaidSessionState(core.Initialized)
 		if IsInRaid() and core.Initialized then					-- only processes combat log events if in raid
 			CommDKP:CheckOfficer()
 			if core.IsOfficer then
-				if not CommDKP:Table_Search(core.DB.bossargs.RecentZones, GetRealZoneText()) then 	-- only adds it if it doesn't already exist in the table
+				local rz = SyncCurrentRaidZoneFromInstance() or GetRealZoneText()
+				if rz and not IsSecret(rz) and not CommDKP:Table_Search(core.DB.bossargs.RecentZones, rz) then 	-- only adds it if it doesn't already exist in the table
 					if #core.DB.bossargs.RecentZones > 14 then
 						for i=15, #core.DB.bossargs.RecentZones do  		-- trims the tail end of the stack
 							table.remove(core.DB.bossargs.RecentZones, i)
 						end
 					end
-					table.insert(core.DB.bossargs.RecentZones, 1, GetRealZoneText())
+					table.insert(core.DB.bossargs.RecentZones, 1, rz)
 				end
 			end
-			local zoneText = GetRealZoneText()
-			if core.DB.defaults.AutoLog and (CommDKP:Table_Search(core.ZoneList, zoneText)
-					or (type(core.DB.CustomEncounters) == "table" and core.DB.CustomEncounters[zoneText] ~= nil)) then	-- AD-11.5: discovered Forever raids too
-				if not LoggingCombat() then
-					LoggingCombat(1)
-					CommDKP:Print(L["NOWLOGGINGCOMBAT"])
-				end
+			EnsureRaidCombatLogging()
+			if C_Timer and C_Timer.After then
+				C_Timer.After(2, CheckHyjalSessionPrompt)
 			end
+		elseif not IsInRaid() and StaticPopup_Hide then
+			StaticPopup_Hide("TTDKP_HYJAL_MODE")
 		end
 		if core.Initialized then
 			CommDKP:QueueTalentSend("zone")		-- AD-26.5.1 (CDKP-018a): debounced
@@ -946,6 +1074,7 @@ function CommDKP_OnEvent(self, event, arg1, ...)
 		elseif not IsInGroup() then
 			core.LastGroupSize = 0
 		end
+		RestoreRaidSessionState(false)
 		local ui = CommDKP:GetMainWindow()
 		if ui and ui:IsShown() then
 			if core.CurSubView == "raid" then
@@ -1087,6 +1216,11 @@ function CommDKP:OnInitialize(event, name)		-- This is the FIRST function to run
 			local ok, err = xpcall(function()
 				core.CommDKPUI = CommDKP.UIConfig or CommDKP:CreateMenu();		-- creates main menu after 5 seconds (trying to initialize after raid frames are loaded)
 			end, function(e) geterrorhandler()(e); return e end)			-- still reaches BugSack / the error frame
+			RestoreRaidSessionState(ok)
+			EnsureRaidCombatLogging()
+			if ok and C_Timer and C_Timer.After then
+				C_Timer.After(1, CheckHyjalSessionPrompt)
+			end
 			if not ok then
 				core.InitError = tostring(err)
 				if CommDKP.UIConfig then
@@ -1189,6 +1323,7 @@ function CommDKP:OnInitialize(event, name)		-- This is the FIRST function to run
 		core.CurrentRaidZone	= core.DB.bossargs.CurrentRaidZone;	-- stores raid zone as a redundency
 		core.LastKilledBoss 	= core.DB.bossargs.LastKilledBoss;	-- stores last boss killed as a redundency
 		SyncCurrentRaidZoneFromInstance()
+		RestoreRaidSessionState(false)
 		core.LastKilledNPC		= core.DB.bossargs.LastKilledNPC 		-- Stores last 30 mobs killed in raid.
 		core.RecentZones		= core.DB.bossargs.RecentZones 		-- Stores last 30 zones entered within a raid party.
 

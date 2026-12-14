@@ -195,12 +195,20 @@ function CommDKP:StopRaidTimer(mirrored)
 	end
 	core.RaidInProgress = false
 	core.RaidInPause = false
-	CommDKP.ConfigTab2.RaidTimerContainer.OutputHeader:SetText(L["RAIDENDED"]..":")
-	CommDKP.ConfigTab2.RaidTimerContainer.StartTimer:SetText(L["INITRAID"])
-	CommDKP.ConfigTab2.RaidTimerContainer.Output:SetText("|cff00ff00"..strsub(CommDKP.ConfigTab2.RaidTimerContainer.Output:GetText(), 11, -3).."|r")
-	CommDKP.RaidTimerPopout.Output:SetText(CommDKP.ConfigTab2.RaidTimerContainer.Output:GetText());
-	CommDKP.ConfigTab2.RaidTimerContainer.PauseTimer:Hide();
-	CommDKP.ConfigTab2.RaidTimerContainer.BonusHeader:SetText(L["TOTALDKPAWARD"]..":")
+	if core.DB then
+		core.DB.RaidSession = { active = false, mode = "ended", updatedAt = time() }
+	end
+	local rtc = CommDKP.ConfigTab2 and CommDKP.ConfigTab2.RaidTimerContainer
+	if rtc then
+		rtc.OutputHeader:SetText(L["RAIDENDED"]..":")
+		rtc.StartTimer:SetText(L["INITRAID"])
+		rtc.Output:SetText("|cff00ff00"..strsub(rtc.Output:GetText(), 11, -3).."|r")
+		if CommDKP.RaidTimerPopout and CommDKP.RaidTimerPopout.Output then
+			CommDKP.RaidTimerPopout.Output:SetText(rtc.Output:GetText())
+		end
+		rtc.PauseTimer:Hide()
+		rtc.BonusHeader:SetText(L["TOTALDKPAWARD"]..":")
+	end
 	timer = 0;
 	awards = 0;
 	StartAwarded = false;
@@ -232,37 +240,50 @@ end
 function CommDKP:StartRaidTimer(pause, syncTimer, syncSecondCount, syncMinuteCount, syncAward, mirrored)
 	local increment;
 	
+	local rtc = CommDKP.ConfigTab2 and CommDKP.ConfigTab2.RaidTimerContainer
 	CommDKP.RaidTimer = CommDKP.RaidTimer or CreateFrame("StatusBar", nil, UIParent)
 	if not syncTimer then
 		if not pause then -- pause == false
-			CommDKP.ConfigTab2.RaidTimerContainer.StartTimer:SetText(L["ENDRAID"])
-			CommDKP.ConfigTab2.RaidTimerContainer.OutputHeader:SetText(L["TIMEELAPSED"]..":")
-			CommDKP.ConfigTab2.RaidTimerContainer.OutputHeader:Show();
-			if core.DB.DKPBonus.GiveRaidStart and not StartAwarded then
-				totalAwarded = totalAwarded + tonumber(core.DB.DKPBonus.OnTimeBonus)
-				CommDKP.ConfigTab2.RaidTimerContainer.Bonus:SetText("|cff00ff00"..totalAwarded.."|r")
-			else
-				if totalAwarded == 0 then
-					CommDKP.ConfigTab2.RaidTimerContainer.Bonus:SetText("|cffff0000"..totalAwarded.."|r")
+			if rtc then
+				rtc.StartTimer:SetText(L["ENDRAID"])
+				rtc.OutputHeader:SetText(L["TIMEELAPSED"]..":")
+				rtc.OutputHeader:Show()
+				if core.DB.DKPBonus.GiveRaidStart and not StartAwarded then
+					totalAwarded = totalAwarded + tonumber(core.DB.DKPBonus.OnTimeBonus)
+					rtc.Bonus:SetText("|cff00ff00"..totalAwarded.."|r")
 				else
-					CommDKP.ConfigTab2.RaidTimerContainer.Bonus:SetText("|cff00ff00"..totalAwarded.."|r")
+					if totalAwarded == 0 then
+						rtc.Bonus:SetText("|cffff0000"..totalAwarded.."|r")
+					else
+						rtc.Bonus:SetText("|cff00ff00"..totalAwarded.."|r")
+					end
 				end
+				rtc.BonusHeader:SetText(L["BONUSAWARDED"]..":")
+				rtc.BonusHeader:Show()
+				rtc.PauseTimer:Show()
 			end
-			CommDKP.ConfigTab2.RaidTimerContainer.BonusHeader:SetText(L["BONUSAWARDED"]..":")
-			CommDKP.ConfigTab2.RaidTimerContainer.BonusHeader:Show()
-			CommDKP.ConfigTab2.RaidTimerContainer.PauseTimer:Show();
 			increment = core.DB.modes.increment;
 			core.RaidInProgress = true
 			core.RaidInPause = false
+			if core.DB then
+				core.DB.RaidSession = { active = true, mode = "dkp", updatedAt = time() }
+			end
 		else -- pause == true
 			CommDKP.RaidTimer:SetScript("OnUpdate", nil)
-			CommDKP.ConfigTab2.RaidTimerContainer.StartTimer:SetText(L["CONTINUERAID"])
-			CommDKP.ConfigTab2.RaidTimerContainer.OutputHeader:SetText(L["RAIDPAUSED"]..":")
-			CommDKP.ConfigTab2.RaidTimerContainer.PauseTimer:Hide();
-			CommDKP.ConfigTab2.RaidTimerContainer.Output:SetText("|cffff0000"..strsub(CommDKP.ConfigTab2.RaidTimerContainer.Output:GetText(), 11, -3).."|r")
-			CommDKP.RaidTimerPopout.Output:SetText(CommDKP.ConfigTab2.RaidTimerContainer.Output:GetText())
+			if rtc then
+				rtc.StartTimer:SetText(L["CONTINUERAID"])
+				rtc.OutputHeader:SetText(L["RAIDPAUSED"]..":")
+				rtc.PauseTimer:Hide()
+				rtc.Output:SetText("|cffff0000"..strsub(rtc.Output:GetText(), 11, -3).."|r")
+				if CommDKP.RaidTimerPopout and CommDKP.RaidTimerPopout.Output then
+					CommDKP.RaidTimerPopout.Output:SetText(rtc.Output:GetText())
+				end
+			end
 			core.RaidInProgress = false
 			core.RaidInPause = true
+			if core.DB then
+				core.DB.RaidSession = { active = false, paused = true, mode = "dkp", updatedAt = time() }
+			end
 			TimerHook("pause", mirrored, timer, totalAwarded)
 			return;
 		end
@@ -286,23 +307,29 @@ function CommDKP:StartRaidTimer(pause, syncTimer, syncSecondCount, syncMinuteCou
 			MinuteCount = tonumber(syncMinuteCount);
 			totalAwarded = tonumber(syncAward) - tonumber(core.DB.DKPBonus.OnTimeBonus);
 
-			CommDKP.ConfigTab2.RaidTimerContainer.StartTimer:SetText(L["ENDRAID"])
-			CommDKP.ConfigTab2.RaidTimerContainer.OutputHeader:SetText(L["TIMEELAPSED"]..":")
-			CommDKP.ConfigTab2.RaidTimerContainer.OutputHeader:Show();
-			if core.DB.DKPBonus.GiveRaidStart and not StartAwarded then
-				totalAwarded = totalAwarded + tonumber(core.DB.DKPBonus.OnTimeBonus)
-				CommDKP.ConfigTab2.RaidTimerContainer.Bonus:SetText("|cff00ff00"..totalAwarded.."|r")
-			else
-				CommDKP.ConfigTab2.RaidTimerContainer.Bonus:SetText("|cffff0000"..totalAwarded.."|r")
+			if rtc then
+				rtc.StartTimer:SetText(L["ENDRAID"])
+				rtc.OutputHeader:SetText(L["TIMEELAPSED"]..":")
+				rtc.OutputHeader:Show()
+				if core.DB.DKPBonus.GiveRaidStart and not StartAwarded then
+					totalAwarded = totalAwarded + tonumber(core.DB.DKPBonus.OnTimeBonus)
+					rtc.Bonus:SetText("|cff00ff00"..totalAwarded.."|r")
+				else
+					rtc.Bonus:SetText("|cffff0000"..totalAwarded.."|r")
+				end
+				rtc.BonusHeader:SetText(L["BONUSAWARDED"]..":")
+				rtc.BonusHeader:Show()
+				rtc.PauseTimer:Show()
 			end
-			CommDKP.ConfigTab2.RaidTimerContainer.BonusHeader:SetText(L["BONUSAWARDED"]..":")
-			CommDKP.ConfigTab2.RaidTimerContainer.BonusHeader:Show()
-			CommDKP.ConfigTab2.RaidTimerContainer.PauseTimer:Show();
 			increment = core.DB.modes.increment;
 			StartBonus = core.DB.DKPBonus.OnTimeBonus;
+			core.RaidInProgress = true
+			core.RaidInPause = false
+			if core.DB then
+				core.DB.RaidSession = { active = true, mode = "dkp", updatedAt = time() }
+			end
 			if not StartAwarded and core.DB.DKPBonus.GiveRaidStart then
 				StartAwarded = true;
-				core.RaidInProgress = true
 			end
 		else
 			return;
@@ -315,8 +342,11 @@ function CommDKP:StartRaidTimer(pause, syncTimer, syncSecondCount, syncMinuteCou
 
 		if SecondTracker >= 1 then
 			local curTicker = SecondsToClock(timer);
-			CommDKP.ConfigTab2.RaidTimerContainer.Output:SetText("|cff00ff00"..curTicker.."|r")
-			CommDKP.RaidTimerPopout.Output:SetText("|cff00ff00"..curTicker.."|r")
+			local box = CommDKP.ConfigTab2 and CommDKP.ConfigTab2.RaidTimerContainer
+			if box and box.Output then box.Output:SetText("|cff00ff00"..curTicker.."|r") end
+			if CommDKP.RaidTimerPopout and CommDKP.RaidTimerPopout.Output then
+				CommDKP.RaidTimerPopout.Output:SetText("|cff00ff00"..curTicker.."|r")
+			end
 			SecondTracker = 0;
 			SecondCount = SecondCount + 1;
 		end

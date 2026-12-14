@@ -1625,7 +1625,18 @@ function runLuaSubset(source, globalEnv = {}) {
     }
     if (t.type === "kw" && t.value === "for") {
       eat("for");
-      const vars = [eat().value];
+      const firstVar = eat().value;
+      if (match("=")) {
+        const startExpr = parseExpr();
+        eat(",");
+        const endExpr = parseExpr();
+        const stepExpr = match(",") ? parseExpr() : null;
+        eat("do");
+        const body = parseBlock(new Set(["end"]));
+        eat("end");
+        return { kind: "forNum", varName: firstVar, startExpr, endExpr, stepExpr, body };
+      }
+      const vars = [firstVar];
       while (match(",")) vars.push(eat().value);
       eat("in");
       const iter = parseExpr();
@@ -1751,6 +1762,7 @@ function runLuaSubset(source, globalEnv = {}) {
       return e;
     }
     if (t.type === "id") { pos++; return { kind: "var", name: t.value }; }
+    if (t.value === "...") { pos++; return { kind: "lit", value: undefined }; }
     throw new Error(`Lua parse error: unexpected token '${t.value}' (${t.type})`);
   }
   function parseTable() {
@@ -2014,6 +2026,18 @@ function runLuaSubset(source, globalEnv = {}) {
           }
           break;
         }
+        case "forNum": {
+          const sVal = Number(evalExpr(st.startExpr, scope));
+          const eVal = Number(evalExpr(st.endExpr, scope));
+          const step = st.stepExpr ? Number(evalExpr(st.stepExpr, scope)) : 1;
+          for (let iv = sVal; step > 0 ? iv <= eVal : iv >= eVal; iv += step) {
+            const loopScope = newScope(scope);
+            loopScope.vars[st.varName] = iv;
+            const res = execBlock(st.body, loopScope);
+            if (res && res.returned) return res;
+          }
+          break;
+        }
         case "forIn": {
           const entries = evalExpr(st.iter, scope);
           for (const pair of entries) {
@@ -2041,10 +2065,12 @@ function runLuaSubset(source, globalEnv = {}) {
 
 runCheck("10. Locked Touchin Tips baselines & UI lockdown", () => {
   const coreSrc = fs.readFileSync(path.join(REPO_ROOT, "Core.lua"), "utf8");
+  const initSrc = fs.readFileSync(path.join(REPO_ROOT, "init.lua"), "utf8");
   const plusOneSrc = fs.readFileSync(path.join(REPO_ROOT, "Modules", "PlusOneRoll.lua"), "utf8");
   const tabsSrc = fs.readFileSync(path.join(REPO_ROOT, "ConfigMenuTabs.lua"), "utf8");
   const mainSrc = fs.readFileSync(path.join(REPO_ROOT, "CommunityDKP.lua"), "utf8");
   const biddingSrc = fs.readFileSync(path.join(REPO_ROOT, "Modules", "Bidding.lua"), "utf8");
+  const locSrc = fs.readFileSync(path.join(REPO_ROOT, "Localization", "Localization.en.lua"), "utf8");
 
   // 10A) Headless Lua execution of Core.lua's CommDKP:EnforceLockedBaselines()
   const baselineStart = coreSrc.indexOf("CommDKP.LOCKED_BASELINES = {");
@@ -2103,7 +2129,7 @@ runCheck("10. Locked Touchin Tips baselines & UI lockdown", () => {
           Neck: 10, Cloak: 10, Ring: 10, OffHand: 10, Range: 10, Other: 1,
         },
         MaxBidBySlot: { Bracers: 500, TwoHanded: 999 },
-        defaults: { CustomMinBid: true, CustomMaxBid: true, DecreaseDisenchantValue: true },
+        defaults: { AutoLog: false, CustomMinBid: true, CustomMaxBid: true, DecreaseDisenchantValue: true },
       },
     },
     CommDKP_MinBids: minBidsRoot,
@@ -2181,6 +2207,7 @@ runCheck("10. Locked Touchin Tips baselines & UI lockdown", () => {
   for (const slot of Object.keys(db.MinBidBySlot)) {
     assert.equal(db.MaxBidBySlot[slot], 0, `MaxBidBySlot.${slot} must be 0`);
   }
+  assert.equal(db.defaults.AutoLog, true);
   assert.equal(db.defaults.CustomMinBid, false);
   assert.equal(db.defaults.CustomMaxBid, false);
   assert.equal(db.defaults.DecreaseDisenchantValue, false);
@@ -2236,6 +2263,134 @@ runCheck("10. Locked Touchin Tips baselines & UI lockdown", () => {
     getMinBidBody.includes("CommDKP:GetItemLocBid(core.DB.MinBidBySlot, itemLink)"),
     "Bidding.lua CommDKP:GetMinBid must return GetItemLocBid(core.DB.MinBidBySlot, itemLink)"
   );
+
+  // 10D) Hyjal Summit all 13 verified DungeonEncounter IDs resolve deterministically
+  const EXPECTED_HYJAL_IDS = [3337, 3344, 3339, 3340, 3338, 3345, 3346, 3341, 3342, 3343, 3347, 3348, 3349];
+  const bossListMatch = /core\.BossList\s*=\s*\{[\s\S]*?\n\}/.exec(locSrc);
+  const zoneListMatch = /core\.ZoneList\s*=\s*\{[\s\S]*?\n\}/.exec(locSrc);
+  const encListMatch = /core\.EncounterList\s*=\s*\{[\s\S]*?\n\}/.exec(coreSrc);
+  const encRangeMatch = /core\.EncounterRangeList\s*=\s*\{[\s\S]*?\n\}/.exec(coreSrc);
+  const raidIdxMatch = /core\.RaidZoneIndex\s*=\s*\{[^\n]+\}/.exec(coreSrc);
+  const menuOrderMatch = /core\.RaidMenuOrder\s*=\s*\{[^\n]+\}/.exec(coreSrc);
+  const encResolverStart = coreSrc.indexOf("local function IsSecretValue(v)");
+  const encResolverEnd = coreSrc.indexOf("-- AD-18.3: Boss Killed menu selection.");
+  assert.ok(bossListMatch && zoneListMatch && encListMatch && encRangeMatch && raidIdxMatch && menuOrderMatch, "Missing encounter tables");
+  assert.ok(encResolverStart >= 0 && encResolverEnd > encResolverStart, "Missing encounter resolver functions");
+
+  const encChunk = [
+    bossListMatch[0],
+    zoneListMatch[0],
+    encListMatch[0],
+    encRangeMatch[0],
+    raidIdxMatch[0],
+    menuOrderMatch[0],
+    coreSrc.slice(encResolverStart, encResolverEnd),
+    "function _testResolve(id, name)",
+    "  local z, b, src, isNew = CommDKP:ResolveOrRegisterEncounter(id, name)",
+    "  return { z = z, b = b, src = src, isNew = isNew }",
+    "end",
+  ].join("\n");
+
+  const encEnv = {
+    core: { DB: { CustomEncounters: {} } },
+    CommDKP: {
+      Table_Search: (_self, tbl, val) => {
+        for (const [k, list] of Object.entries(tbl || {})) {
+          if (list && typeof list === "object") {
+            for (const [idxStr, v] of Object.entries(list)) {
+              if (v === val) return { 1: { 1: k, 2: Number(idxStr) } };
+            }
+          }
+        }
+        return false;
+      },
+    },
+    IsInInstance: () => undefined,
+    GetRealZoneText: () => "Mount Hyjal",
+    GetInstanceInfo: () => "Hyjal Summit",
+  };
+  runLuaSubset(encChunk, encEnv);
+
+  const hyjalIds = Object.values(encEnv.core.EncounterList.HYJALSUMMIT);
+  assert.deepEqual(hyjalIds, EXPECTED_HYJAL_IDS, "EncounterList.HYJALSUMMIT must list all 13 verified Forever IDs");
+  for (let i = 0; i < EXPECTED_HYJAL_IDS.length; i++) {
+    const id = EXPECTED_HYJAL_IDS[i];
+    const expectedBoss = encEnv.core.BossList.HYJALSUMMIT[i + 1];
+    const res = encEnv._testResolve(id, "");
+    assert.equal(res.z, "Hyjal Summit", `Encounter ID ${id} must resolve to Hyjal Summit`);
+    assert.equal(res.b, expectedBoss, `Encounter ID ${id} must resolve to ${expectedBoss}`);
+    assert.equal(res.src, "static");
+    assert.equal(res.isNew, false);
+  }
+  const aliasRes = encEnv._testResolve(999999, "Bandalar");
+  assert.equal(aliasRes.z, "Hyjal Summit");
+  assert.equal(aliasRes.b, "Bandalar, Summit Guardian");
+
+  // 10E) Designated DKP logger election handles non-officer RL tanks vs officer RLs
+  const loggerFn = extractLuaFunctionBody(coreSrc, /function CommDKP:IsDesignatedDKPLogger\(/);
+  const evalLogger = (selfName, entries) => {
+    const env = {
+      core: { IsOfficer: entries.find((e) => e.name === selfName)?.officer === true },
+      IsInRaid: () => true,
+      CommDKP: {
+        CheckOfficer: () => {},
+        CheckRaidLeader: () => entries.find((e) => e.name === selfName)?.rank === 2,
+        NormalizeName: (_self, n) => n,
+        ValidateSender: (_self, n) => entries.some((e) => e.name === n && e.officer),
+        IsSelf: (_self, n) => n === selfName,
+      },
+      _entries: Object.fromEntries(entries.map((e, idx) => [idx + 1, e])),
+      table: {
+        insert: (t, v) => {
+          const len = Object.keys(t).filter((k) => /^\d+$/.test(k)).length;
+          t[len + 1] = v;
+        },
+        sort: (t) => {
+          const arr = Object.keys(t).filter((k) => /^\d+$/.test(k)).map((k) => t[k]).sort();
+          for (const k of Object.keys(t)) delete t[k];
+          arr.forEach((v, idx) => { t[idx + 1] = v; });
+        },
+      },
+    };
+    const chunk = [
+      "function GetRaidRosterInfo(i)",
+      "  local e = _entries[i]",
+      "  if not e then return nil end",
+      "  return e.name, e.rank, 1, 60, 'WARRIOR', 'WARRIOR', 'Hyjal Summit', e.online, false, nil, e.isML",
+      "end",
+      loggerFn,
+    ].join("\n");
+    runLuaSubset(chunk, env);
+    return env.CommDKP.IsDesignatedDKPLogger(env.CommDKP);
+  };
+  // Case 1: Tank non-officer holds RL (rank 2), Assist officer B is ML, Assist officer A is online
+  const nonOfficerRlRoster = [
+    { name: "MainTank", rank: 2, online: true, officer: false, isML: false },
+    { name: "OfficerAssistA", rank: 1, online: true, officer: true, isML: false },
+    { name: "OfficerML", rank: 1, online: true, officer: true, isML: true },
+  ];
+  assert.equal(evalLogger("MainTank", nonOfficerRlRoster), false, "Non-officer RL must not award DKP");
+  assert.equal(evalLogger("OfficerML", nonOfficerRlRoster), true, "Online ML officer must log DKP when RL is non-officer");
+  assert.equal(evalLogger("OfficerAssistA", nonOfficerRlRoster), false, "Only one designated officer should award");
+  // Case 2: Officer holds RL (rank 2) -> RL officer wins even if another officer is ML
+  const officerRlRoster = [
+    { name: "OfficerRL", rank: 2, online: true, officer: true, isML: false },
+    { name: "OfficerML", rank: 1, online: true, officer: true, isML: true },
+  ];
+  assert.equal(evalLogger("OfficerRL", officerRlRoster), true, "RL officer must win logger election");
+  assert.equal(evalLogger("OfficerML", officerRlRoster), false, "ML officer defers when RL is officer");
+
+  // 10F) init.lua canonical Mount Hyjal mapping, ENCOUNTER_END fallback, 30s dedup, RaidSession & prompt
+  const dedupFn = extractLuaFunctionBody(initSrc, /function CommDKP:ShouldProcessBossKill\(/);
+  const dedupEnv = { recentBossKillAt: {}, CommDKP: {}, GetNowSeconds: () => 100 };
+  runLuaSubset(dedupFn, dedupEnv);
+  assert.equal(dedupEnv.CommDKP.ShouldProcessBossKill(dedupEnv.CommDKP, 3337, "Bandalar", 100), true);
+  assert.equal(dedupEnv.CommDKP.ShouldProcessBossKill(dedupEnv.CommDKP, 3337, "Bandalar", 105), false, "Must dedup within 30s");
+  assert.equal(dedupEnv.CommDKP.ShouldProcessBossKill(dedupEnv.CommDKP, 3337, "Bandalar", 135), true, "Must allow after 30s");
+
+  assert.ok(initSrc.includes('["Mount Hyjal"] = "Hyjal Summit"'), "init.lua missing Mount Hyjal -> Hyjal Summit mapping");
+  assert.ok(initSrc.includes("ENCOUNTER_END") && initSrc.includes("ProcessBossKillEvent(arg1, encounterName)"), "init.lua missing ENCOUNTER_END ProcessBossKillEvent fallback");
+  assert.ok(initSrc.includes("RestoreRaidSessionState") && initSrc.includes('StaticPopupDialogs["TTDKP_HYJAL_MODE"]'), "init.lua missing RaidSession recovery or TTDKP_HYJAL_MODE prompt");
 
   return "EnforceLockedBaselines & PlusOne.EnsureDB verified via headless Lua execution; UI/Bidding lockdown assertions passed";
 });

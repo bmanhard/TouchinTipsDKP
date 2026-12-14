@@ -476,7 +476,7 @@ core.WorkingTable = {};       -- table of all entries from CommDKP:GetTable(Comm
 -- An EMPTY list means "no verified per-boss IDs": that raid resolves by boss name, then by core.EncounterRangeList (PM-11.2).
 core.EncounterList = {
 	BARROWDEEPS = {},           -- IDs 3483-3491 are TACT-encrypted until 2026-12-09; ID->boss order unknown (BL-11.1)
-	HYJALSUMMIT = {},           -- IDs 3337-3349; ID->boss order unknown (BL-11.1)
+	HYJALSUMMIT = { 3337, 3344, 3339, 3340, 3338, 3345, 3346, 3341, 3342, 3343, 3347, 3348, 3349 },
 	ONYXIA = { 1084 },
 	WORLD = {                   -- Forever 1.60.1 DungeonEncounter.db2 (maps 2789, 2791, 2832, 2804)
 		3027, 3026, 3111, 3112, 3114, 3113, 3079
@@ -793,6 +793,51 @@ function CommDKP:CheckRaidLeader()
 		end
 	end
 	return false;
+end
+
+function CommDKP:IsDesignatedDKPLogger()
+	if type(CommDKP.CheckOfficer) == "function" then CommDKP:CheckOfficer() end
+	if core.IsOfficer ~= true then return false end
+	if type(IsInRaid) == "function" and not IsInRaid() then return false end
+
+	if type(GetRaidRosterInfo) ~= "function" then
+		return CommDKP:CheckRaidLeader()
+	end
+
+	local leaderOfficer, mlOfficer
+	local assistOfficers, anyOfficers = {}, {}
+	local sawAny = false
+
+	for i = 1, 40 do
+		local rawName, rank, _, _, _, _, _, online, _, _, isML = GetRaidRosterInfo(i)
+		if rawName then
+			sawAny = true
+			local name = (CommDKP.NormalizeName and CommDKP:NormalizeName(rawName)) or rawName
+			local isValid = type(CommDKP.ValidateSender) == "function" and CommDKP:ValidateSender(name)
+			if online and isValid then
+				if rank == 2 and not leaderOfficer then
+					leaderOfficer = name
+				end
+				if isML and not mlOfficer then
+					mlOfficer = name
+				end
+				if rank == 1 then
+					table.insert(assistOfficers, name)
+				else
+					table.insert(anyOfficers, name)
+				end
+			end
+		end
+	end
+
+	if not sawAny then
+		return CommDKP:CheckRaidLeader()
+	end
+
+	table.sort(assistOfficers)
+	table.sort(anyOfficers)
+	local chosen = leaderOfficer or mlOfficer or assistOfficers[1] or anyOfficers[1]
+	return chosen ~= nil and CommDKP:IsSelf(chosen) and true or false
 end
 
 function CommDKP:GetThemeColor()
@@ -2849,6 +2894,7 @@ CommDKP.LOCKED_BASELINES = {
 		Other = 0,
 	},
 	defaults = {
+		AutoLog = true,
 		CustomMinBid = false,
 		CustomMaxBid = false,
 		DecreaseDisenchantValue = false,

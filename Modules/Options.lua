@@ -125,7 +125,7 @@ function CommDKP:Options()
   dkpHeading:SetPoint("TOPLEFT", rBody, "TOPLEFT", W.PAD, -10)
 
   local dkpSummary = W.CreateText(rBody, "caption",
-    "Main 20-Man DKP: Open Bid (/raid) · First Bidder · 30s Timer / 15s Anti-Snipe · +10 Boss Kill DKP · 100% Bench/Standby · 20% Weekly Decay · Slot Minimums: 2H 35 · 1H/Trinket 25 · Head/Chest/Legs 20 · Rest 15 · Misc 10.",
+    "Main 20-Man DKP: Open Bid (/raid) · First Bidder · 30s Timer / 15s Anti-Snipe · +10 Boss Kill DKP · 100% Bench/Standby · 20% Weekly Decay · Auto Combat Log ON · Slot Minimums: 2H 35 · 1H/Trinket 25 · Head/Chest/Legs 20 · Rest 15 · Misc 10.",
     "LEFT", "text")
   dkpSummary:SetWidth(INNER_W)
   if dkpSummary.SetWordWrap then dkpSummary:SetWordWrap(true) end
@@ -296,16 +296,13 @@ function CommDKP:Options()
 
   tab4.CombatLogging = W.CreateCheckbox(pBody, nil, L["AUTOCOMBATLOG"] or "Combat Logging")
   tab4.CombatLogging:SetPoint("TOPLEFT", tab4.SuppressNotifications, "TOPLEFT", OPT_COL2, 0)
-  tab4.CombatLogging:SetChecked(core.DB.defaults.AutoLog)
-  tab4.CombatLogging:SetScript("OnClick", function(self)
-    core.DB.defaults.AutoLog = self:GetChecked() and true or false
-    PlaySound(808)
-  end)
+  core.DB.defaults.AutoLog = true
+  tab4.CombatLogging:SetChecked(true)
+  tab4.CombatLogging:Disable()
   tab4.CombatLogging:SetScript("OnEnter", function(self)
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-    GameTooltip:SetText(L["AUTOCOMBATLOG"] or "Combat Logging", 0.25, 0.75, 0.90, 1, true)
-    if L["AUTOCOMBATLOGTTDESC"] then GameTooltip:AddLine(L["AUTOCOMBATLOGTTDESC"], 1.0, 1.0, 1.0, true) end
-    if L["AUTOCOMBATLOGTTWARN"] then GameTooltip:AddLine(L["AUTOCOMBATLOGTTWARN"], 1.0, 0, 0, true) end
+    GameTooltip:SetText((L["AUTOCOMBATLOG"] or "Combat Logging") .. " (Locked ON)", 0.25, 0.75, 0.90, 1, true)
+    GameTooltip:AddLine("Locked ON for all Touchin Tips raids so Warcraft Logs always captures every kill.", 1.0, 1.0, 1.0, true)
     GameTooltip:Show()
   end)
   tab4.CombatLogging:SetScript("OnLeave", function() GameTooltip:Hide() end)

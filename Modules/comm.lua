@@ -1309,18 +1309,44 @@ function CommDKP:RaidTimeReceived(commObject, sender)
       end
 
       CommDKP:StartRaidTimer(arg1, nil, nil, nil, nil, true)    -- AD-42 §2.3: mirrored, never this client's claim
+      if core.DB then
+        core.DB.RaidSession = { active = not arg1, paused = arg1 or nil, mode = "dkp", updatedAt = time() }
+      end
     elseif command == "stop" then
       CommDKP:StopRaidTimer(true)
+      if core.DB then
+        core.DB.RaidSession = { active = false, mode = "ended", updatedAt = time() }
+      end
     elseif isSync then
       local _, syncTimer, syncSecondCount, syncMinuteCount, syncAward = strsplit(" ", command, 5)
       CommDKP:StartRaidTimer(nil, syncTimer, syncSecondCount, syncMinuteCount, syncAward)
       follow(false)
       core.RaidInProgress = true
+      if core.DB then
+        core.DB.RaidSession = { active = true, mode = "dkp", updatedAt = time() }
+      end
     end
   elseif command == "start" then
     follow(true)
+    local arg1 = strsplit(" ", args or "", 2)
+    local paused = (arg1 == "true")
+    core.RaidInProgress = not paused
+    core.RaidInPause = paused
+    if core.DB then
+      core.DB.RaidSession = { active = not paused, paused = paused or nil, mode = "dkp", updatedAt = time() }
+    end
+  elseif command == "stop" then
+    core.RaidInProgress = false
+    core.RaidInPause = false
+    if core.DB then
+      core.DB.RaidSession = { active = false, mode = "ended", updatedAt = time() }
+    end
   elseif isSync then
     follow(false)
+    core.RaidInProgress = true
+    if core.DB then
+      core.DB.RaidSession = { active = true, mode = "dkp", updatedAt = time() }
+    end
   end
 end
 
